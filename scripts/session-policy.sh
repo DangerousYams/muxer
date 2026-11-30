@@ -7,9 +7,13 @@ command -v jq >/dev/null 2>&1 || exit 0
 input=$(cat 2>/dev/null || true)
 model=$(printf '%s' "$input" | jq -r '.model // ""' 2>/dev/null || true)
 
-# muxer:neon only makes sense where the agy CLI exists; without it, product copy stays with the other tiers.
+# muxer:neon is PAUSED as of v0.7.4: its agent file is parked in disabled/agents/neon.md until Google
+# clarifies its terms for calling agy from Claude Code. The bullet below is emitted only when the agent
+# is registered (agents/neon.md exists) and the agy CLI is on PATH, so moving the file back re-enables it.
+# Without the bullet, product copy stays with the other tiers.
+plugin_root=$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)
 neon_line=""
-if command -v agy >/dev/null 2>&1; then
+if [ -n "$plugin_root" ] && [ -f "$plugin_root/agents/neon.md" ] && command -v agy >/dev/null 2>&1; then
   neon_line="
 - muxer:neon (Gemini Neon through the agy CLI, fact-checked by Opus): ALL user-facing product prose - web page copy, app and game UI strings, microcopy, error and empty states, onboarding, store pages, announcements. It outranks writer for anything a user reads in the shipped product; writer keeps docs, READMEs, comments, commit messages. Decide the list of strings yourself first, then brief neon with the surface each string sits on, per-string limits, every fact the copy may state, placeholders, and a voice sample only when the user has supplied one. Do not describe a tone of your own. It returns a keyed copy map: get that map BEFORE builder implements the surface, and hand builder the strings verbatim. The voice is Neon's by the user's choice, so no Claude model judges or edits the wording: not the checker, not builder, not reviewer or arbiter, not you. The taste-critical verification rule below does not apply to Neon copy. The Opus checker only verifies facts, limits, and placeholders against your brief, which is why the brief must list the facts in full. A string that states something false or breaks a limit goes back through neon with the reason; only the user rejects or rewrites copy on taste. A batch that includes hero copy (headlines, taglines, store-page leads) runs on Neon xhigh and can take 5 to 10 minutes, so send hero strings and UI strings as separate neon tasks in one message. Neon tokens bill to the Google account; the Opus checker bills as an Opus subagent. If neon reports agy or the Neon model unavailable, tell the user; do not fall back to Claude-written copy on your own."
 fi

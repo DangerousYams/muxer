@@ -25,7 +25,9 @@ while IFS= read -r cmd; do
 done < <(jq -r '.. | .command? // empty' "$root/hooks/hooks.json")
 
 # Agents and skills need name + description frontmatter to register.
-for f in "$root"/agents/*.md "$root"/skills/*/SKILL.md; do
+# Parked agents under disabled/agents/ are checked too, so they still register when moved back.
+for f in "$root"/agents/*.md "$root"/disabled/agents/*.md "$root"/skills/*/SKILL.md; do
+  [ -e "$f" ] || continue
   rel=${f#"$root"/}
   if head -20 "$f" | grep -q '^name:' && head -20 "$f" | grep -q '^description:'; then
     _ok "$rel has name+description frontmatter"

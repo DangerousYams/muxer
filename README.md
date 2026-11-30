@@ -2,7 +2,7 @@
 
 `muxer` is a Claude Code plugin that lets an expensive model run the session while cheaper models handle most of the actual work.
 
-I built it because I want Fable planning my work and judging the results, yet Fable costs 2x Opus per token. Most of what happens during a coding session, such as searching files or reading logs, does not need the priciest model in the catalog. `muxer` keeps Fable on the main session loop and routes execution to Opus, Sonnet, and Haiku, or to OpenAI Codex and Google Gemini through their CLIs. A third external route sends work to Gemini Neon through the `agy` CLI, used only for user-facing product prose.
+I built it because I want Fable planning my work and judging the results, yet Fable costs 2x Opus per token. Most of what happens during a coding session, such as searching files or reading logs, does not need the priciest model in the catalog. `muxer` keeps Fable on the main session loop and routes execution to Opus, Sonnet, and Haiku, or to OpenAI Codex and Google Gemini through their CLIs. A third external route, Gemini Neon through the `agy` CLI for user-facing product prose, is paused for now (see [muxer:neon](#muxerneon)).
 
 ## Routing mechanisms
 
@@ -31,7 +31,7 @@ These are Anthropic's API list prices per 1M tokens:
 | Sonnet | $3/$15 |
 | Haiku | $1/$5 |
 
-Fable is the most expensive model at 2x Opus per token ($10/$50 against $5/$25), so at list prices moving tokens off Fable brings an Opus token to 50% of Fable's cost, with Sonnet at 30% and Haiku at 10%. Work routed to Codex or Gemini leaves the Anthropic bill altogether, and the same applies to the Gemini Neon generation step of `muxer:neon` (its Opus verification pass still bills on Anthropic).
+Fable is the most expensive model at 2x Opus per token ($10/$50 against $5/$25), so at list prices moving tokens off Fable brings an Opus token to 50% of Fable's cost, with Sonnet at 30% and Haiku at 10%. Work routed to Codex or Gemini leaves the Anthropic bill altogether.
 
 Subagents run in their own context windows and bill at their own model's rate. The orchestrator pays its session rate only for what enters the main loop: its plans and replies to you, plus the reports delegates send back. To keep main-loop spend low, the orchestrator has to both delegate work and avoid reading raw material directly. `muxer:scout` handles that by condensing something like 50k tokens of logs into a 300-word report before anything reaches the Fable loop. `muxer:reviewer` applies the same idea to review, reading diffs on Opus so the main loop does not re-read them at premium rates.
 
@@ -64,7 +64,7 @@ The delegates enforce quality on their side as well. `muxer:builder` refuses bri
 | `muxer:oracle` | Fable | Escalation tier for visual or creative direction and the hardest decisions. |
 | `muxer:codex` | external | Dispatches to OpenAI Codex CLI (`codex exec`), using zero Anthropic tokens. |
 | `muxer:gemini` | external | Dispatches to Google Gemini CLI (`gemini -p`), using zero Anthropic tokens. |
-| `muxer:neon` | Opus + external | User-facing product prose written by Gemini Neon through the `agy` CLI, verified for factual accuracy by an Opus checker that leaves the wording alone. |
+| `muxer:neon` (paused) | Opus + external | Not registered in this version. User-facing product prose written by Gemini Neon through the `agy` CLI, verified for factual accuracy by an Opus checker that leaves the wording alone. |
 
 ### muxer:arbiter
 
@@ -74,9 +74,13 @@ Fable input still costs double Opus input ($10 vs $5 per 1M tokens), so `muxer:a
 
 ### muxer:neon
 
+`muxer:neon` is paused as of v0.7.4, until Google clarifies its terms of service for calling `agy` from Claude Code. The agent definition is kept in `disabled/agents/neon.md`, a folder Claude Code does not load agents from, so the delegate is not registered and the session policy never mentions it. While it is paused, product copy stays with `muxer:writer`, the same as on a machine without `agy`. To turn it back on, move the file back to `agents/neon.md`, bump the plugin version, and run the update command. The rest of this section describes the delegate as it works when enabled.
+
 `muxer:neon` handles text that users read in the shipped product: page copy, UI strings, error and empty states, and store pages. Gemini Neon writes the copy through the `agy` CLI in its own voice, and an Opus checker verifies every string against the brief. Every claim must trace to a fact stated in the brief, and all limits and placeholders must hold. Neon never guesses: when the brief lacks a fact, it writes the string without that fact if the string can still do its job, and otherwise leaves a marker where the fact would go.
 
-A string that fails verification returns to Neon in the same conversation with the defect named, for up to 2 revision rounds. The Opus checker has no say on style and never rewrites wording, because preserving Neon's voice is the reason to use this delegate. Because `agy`'s print mode writes files without asking, Neon runs from an empty temporary folder with the context quoted into its brief. The session policy lists `muxer:neon` only when `agy` is on `PATH`. When `agy` is present, the policy routes all user-facing product prose to `muxer:neon` while `muxer:writer` keeps docs, READMEs, comments, and commit messages; when `agy` is absent, copy stays with `muxer:writer`. If `agy` is installed yet `muxer:neon` reports that `agy` or the Neon model is unavailable, the orchestrator tells you and does not fall back to Claude-written copy on its own.
+A string that fails verification returns to Neon in the same conversation with the defect named, for up to 2 revision rounds. The Opus checker has no say on style and never rewrites wording, because preserving Neon's voice is the reason to use this delegate. Because `agy`'s print mode writes files without asking, Neon runs from an empty temporary folder with the context quoted into its brief. The session policy lists `muxer:neon` only when the agent is registered and `agy` is on `PATH`. When both hold, the policy routes all user-facing product prose to `muxer:neon` while `muxer:writer` keeps docs, READMEs, comments, and commit messages; when `agy` is absent, copy stays with `muxer:writer`. If `agy` is installed yet `muxer:neon` reports that `agy` or the Neon model is unavailable, the orchestrator tells you and does not fall back to Claude-written copy on its own.
+
+`muxer:neon` requires the `agy` CLI installed and signed in, with a Neon model showing in `agy models`. Neon's tokens bill to the Google account and never appear in the cost receipt, while the Opus checker bills on Anthropic and is counted.
 
 ## Cost reporting
 
@@ -92,7 +96,7 @@ muxer: this stretch cost ~$1.25 (opus $0.58 + haiku $0.68) vs ~$3.95 all-opus. S
 
 The same script runs as a `SessionStart` hook with the argument `baseline`, snapshotting the transcript's running totals whenever a session starts, resumes, or clears. Without that baseline, the first report of a resumed session would bill the transcript's entire history to "this stretch", which can add up to hundreds of dollars in a long-lived session. If the baseline is missing, the first `Stop` call sets it silently without printing a report.
 
-The receipt has 2 blind spots. Work run through `muxer:codex` or `muxer:gemini` bills externally and never appears in Claude Code transcripts, so it is absent here; the same applies to the Neon half of `muxer:neon`, while its Opus checker is counted. In addition, the un-muxed counterfactual is approximate because a single-model run would not have paid for subagents re-reading context. Every figure is a rough estimate at list prices and does not reflect an invoice.
+The receipt has 2 blind spots. Work run through `muxer:codex` or `muxer:gemini` bills externally and never appears in Claude Code transcripts, so it is absent here. In addition, the un-muxed counterfactual is approximate because a single-model run would not have paid for subagents re-reading context. Every figure is a rough estimate at list prices and does not reflect an invoice.
 
 ## Installation
 
@@ -120,8 +124,6 @@ The Codex and Gemini delegates need their CLIs installed and signed in:
 npm install -g @openai/codex      # then run `codex` once to sign in (ChatGPT account)
 npm install -g @google/gemini-cli # then run `gemini` once to sign in
 ```
-
-`muxer:neon` requires the `agy` CLI installed and signed in, with a Neon model showing in `agy models`.
 
 `muxer:pilot` requires browser tools in the session. Normally that is the Claude in Chrome extension, though any browser MCP such as Playwright also works. When no browser tool is connected, `muxer:pilot` stops and reports the missing prerequisite without driving anything.
 
