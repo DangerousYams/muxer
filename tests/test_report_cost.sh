@@ -61,7 +61,30 @@ mkdir -p "$(sub_dir "$tmp/cache.jsonl")"
 hookinput() { printf '{"session_id":"%s","transcript_path":"%s"}' "$1" "$2"; }
 base()   { hookinput "$1" "$2" | env -u MUXER_REPORT -u MUXER_REPORT_MIN_USD HOME="$home" "$S" baseline; }
 report() { hookinput "$1" "$2" | env -u MUXER_REPORT -u MUXER_REPORT_MIN_USD HOME="$home" "$S"; }
-zero()   { jq -n '{a:0,c:0,fable:0,opus:0,sonnet:0,haiku:0}' > "$statedir/$1.json"; }
+zero()   { jq -n '{v:2,a:0,c:0,fable:0,opus:0,sonnet:0,haiku:0}' > "$statedir/$1.json"; }
+
+# switch: the main loop starts on opus and moves to fable, with one haiku delegation
+# (100k/100k) under each. Ids are chosen so the EARLIER main row sorts last by id, and
+# both subagent files come after the main transcript in input order, so only the
+# timestamps say which delegation ran under which main model.
+#   opus main $0.03 + haiku $0.60 (at opus rates $3.00)
+#   fable main $0.06 + haiku $0.60 (at fable rates $6.00)
+#   actual $1.29, counterfactual $9.09, saved $7.80 (86%).
+{
+  jq -nc '{type:"assistant",timestamp:"2026-01-01T00:00:01Z",message:{id:"z-first",model:"claude-opus-4-8",usage:{input_tokens:1000,output_tokens:1000}}}'
+  jq -nc '{type:"assistant",timestamp:"2026-01-01T00:00:03Z",message:{id:"a-second",model:"claude-fable-5",usage:{input_tokens:1000,output_tokens:1000}}}'
+} > "$tmp/switch.jsonl"
+mkdir -p "$(sub_dir "$tmp/switch.jsonl")"
+jq -nc '{type:"assistant",timestamp:"2026-01-01T00:00:02Z",message:{id:"s1",model:"claude-haiku-4-5",usage:{input_tokens:100000,output_tokens:100000}}}' \
+  > "$(sub_dir "$tmp/switch.jsonl")/agent-001.jsonl"
+jq -nc '{type:"assistant",timestamp:"2026-01-01T00:00:04Z",message:{id:"s2",model:"claude-haiku-4-5",usage:{input_tokens:100000,output_tokens:100000}}}' \
+  > "$(sub_dir "$tmp/switch.jsonl")/agent-002.jsonl"
+
+# grow: same as big, used to add a second delegation after a baseline is taken
+main_row "$tmp/grow.jsonl"
+mkdir -p "$(sub_dir "$tmp/grow.jsonl")"
+jq -nc '{type:"assistant",message:{id:"a1",model:"claude-haiku-4-5",usage:{input_tokens:100000,output_tokens:100000}}}' \
+  > "$(sub_dir "$tmp/grow.jsonl")/agent-001.jsonl"
 
 # --- 1. baseline records totals silently ---
 out=$(base s1 "$tmp/big.jsonl")
@@ -124,7 +147,36 @@ assert_silent "cache baseline says nothing" "$out"
 assert_jq "cache read adds \$0.10 (0.66 -> 0.76)" '.a*100|round/100' "0.76" \
   "$(cat "$statedir/s10.json")"
 
-# --- 11. resilience: missing transcript and garbage input fail open ---
+# --- 11. a main-model switch prices each delegation at the main model of its moment ---
+out=$(base s11a "$tmp/switch.jsonl")
+assert_silent "switch baseline says nothing" "$out"
+st=$(cat "$statedir/s11a.json")
+assert_jq "switch session records actual spend" '.a*100|round/100' "1.29" "$st"
+assert_jq "switch session prices delegations per main model in use" '.c*100|round/100' "9.09" "$st"
+assert_jq "state carries the v2 marker" '.v' "2" "$st"
+zero s11b
+msg=$(report s11b "$tmp/switch.jsonl" | jq -r '.systemMessage')
+assert_contains "switch report names the current main model, not the last by id" "all-fable" "$msg"
+assert_contains "switch report states savings and percent" "Saved ~\$7.80 (86%)" "$msg"
+assert_contains "switch report breaks out all three models" "fable \$0.06 + opus \$0.03 + haiku \$1.20" "$msg"
+
+# --- 12. state from before v2 is rebaselined silently, then reports only new work ---
+jq -n '{a:0,c:0,fable:0,opus:0,sonnet:0,haiku:0}' > "$statedir/s12.json"
+out=$(report s12 "$tmp/grow.jsonl")
+assert_silent "pre-v2 state is rebaselined without a report" "$out"
+st=$(cat "$statedir/s12.json")
+assert_jq "rebaseline stamps the state as v2" '.v' "2" "$st"
+assert_jq "rebaseline records the current totals" '.a*100|round/100' "0.66" "$st"
+jq -nc '{type:"assistant",message:{id:"a2",model:"claude-haiku-4-5",usage:{input_tokens:100000,output_tokens:100000}}}' \
+  >> "$(sub_dir "$tmp/grow.jsonl")/agent-001.jsonl"
+msg=$(report s12 "$tmp/grow.jsonl" | jq -r '.systemMessage')
+assert_contains "report after a rebaseline covers only the new delegation" "muxer: this stretch cost ~\$0.60" "$msg"
+assert_contains "report after a rebaseline states the new savings" "Saved ~\$5.40 (90%)" "$msg"
+printf 'not json' > "$statedir/s12b.json"
+assert_silent "unreadable state is rebaselined without a report" "$(report s12b "$tmp/big.jsonl")"
+assert_jq "unreadable state is replaced by a v2 baseline" '.v' "2" "$(cat "$statedir/s12b.json")"
+
+# --- 13. resilience: missing transcript and garbage input fail open ---
 out=$(report s11 "$tmp/does-not-exist.jsonl"; echo "rc=$?")
 assert_contains "missing transcript exits 0" "rc=0" "$out"
 assert_silent "missing transcript is silent" "$(report s11 "$tmp/does-not-exist.jsonl")"

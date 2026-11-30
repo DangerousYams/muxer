@@ -51,7 +51,7 @@ Effort is a second lever: agent frontmatter can pin `effort:` (low/medium/high/x
 ## Cost reporting
 
 - Before: for sizable multiplexed tasks (3+ delegations or one large one), the orchestrator states a one-line $ estimate up front (tiers, rough range, Fable share). It is an estimate; actuals come from the hook below.
-- After: a Stop hook parses the session and subagent transcripts, prices every turn at API list rates (cache-aware), and prints one line comparing actual spend (broken down by model) to the un-muxed all-main-model cost. It stays silent until accumulated savings since the last report cross the threshold, so small turns don't spam. A SessionStart baseline keeps resumed sessions from billing their whole history to the first report.
+- After: a Stop hook parses the session and subagent transcripts, prices every turn at API list rates (cache-aware), and prints one line comparing actual spend (broken down by model) to the un-muxed cost, where each delegated turn is priced at the main-loop model in use at that moment. It stays silent until accumulated savings since the last report cross the threshold, so small turns don't spam. A SessionStart baseline keeps resumed sessions from billing their whole history to the first report.
 - Not counted: muxer:codex / muxer:gemini work (external billing, invisible to transcripts) and the token overhead the un-muxed counterfactual would not have had (subagents re-read context). Figures are estimates at list prices, marked with `~`.
 
 ## Tuning

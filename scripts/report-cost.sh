@@ -34,6 +34,10 @@ fi
 
 # One jq pass: dedup assistant rows by message id (streaming rewrites rows),
 # bucket tokens by model family, price actual vs counterfactual-at-main-model.
+# The counterfactual walks the rows in time order and prices each delegated turn at
+# the main-loop model in use at that moment, so a session that switches models
+# mid-way keeps a stable running total. Rows without a timestamp fall back to input
+# order (main transcript first). Main-loop turns always count at their own rate.
 # Cache pricing: read = 0.1x input rate, 5m write = 1.25x, 1h write = 2x.
 totals=""
 if [ "${#files[@]}" -gt 0 ]; then
@@ -53,6 +57,7 @@ if [ "${#files[@]}" -gt 0 ]; then
       | select(.type=="assistant" and .message.usage != null)
       | {sc: ((input_filename != $main) or (.isSidechain == true)),
          id: (.message.id // .uuid // "noid"),
+         ts: (.timestamp // ""),
          model: (.message.model // ""),
          u: {tin: (.message.usage.input_tokens // 0),
              cr:  (.message.usage.cache_read_input_tokens // 0),
@@ -61,18 +66,23 @@ if [ "${#files[@]}" -gt 0 ]; then
              c1:  (.message.usage.cache_creation.ephemeral_1h_input_tokens // 0),
              out: (.message.usage.output_tokens // 0)}}
       | select(fam(.model) != null) ]
+    | to_entries | map(.value + {n: .key})
     | group_by(.id) | map(.[-1])
+    | sort_by([.ts, .n])
     | . as $rows
-    | ([$rows[] | select(.sc|not)] | if length==0 then null else (last.model|fam(.)) end) as $mf
-    | if $mf == null then empty else
-      { actual:  ([$rows[] | cost(fam(.model); .u)] | add // 0),
-        counter: ([$rows[] | cost($mf; .u)] | add // 0),
-        fable:   ([$rows[] | select(fam(.model)=="fable")  | cost("fable"; .u)]  | add // 0),
-        opus:    ([$rows[] | select(fam(.model)=="opus")   | cost("opus"; .u)]   | add // 0),
-        sonnet:  ([$rows[] | select(fam(.model)=="sonnet") | cost("sonnet"; .u)] | add // 0),
-        haiku:   ([$rows[] | select(fam(.model)=="haiku")  | cost("haiku"; .u)]  | add // 0),
-        main: $mf,
-        delegations: ([$rows[] | select(.sc)] | length) }
+    | ([$rows[] | select(.sc|not)] | if length==0 then null else (.[0].model|fam(.)) end) as $first
+    | if $first == null then empty else
+      reduce $rows[] as $r (
+        {cur: $first, actual: 0, counter: 0, fable: 0, opus: 0, sonnet: 0, haiku: 0, delegations: 0};
+        ($r.model|fam(.)) as $f
+        | (if $r.sc then .cur else $f end) as $cur
+        | cost($f; $r.u) as $a
+        | .cur = $cur
+        | .actual += $a
+        | .counter += cost($cur; $r.u)
+        | .[$f] += $a
+        | .delegations += (if $r.sc then 1 else 0 end))
+      | {actual, counter, fable, opus, sonnet, haiku, main: .cur, delegations}
       end
   ' "${files[@]}" 2>/dev/null)
 fi
@@ -81,9 +91,9 @@ write_state() {
   mkdir -p "$state_dir" 2>/dev/null || return 0
   if [ -n "$totals" ]; then
     printf '%s' "$totals" \
-      | jq '{a:.actual, c:.counter, fable, opus, sonnet, haiku}' > "$state_file" 2>/dev/null
+      | jq '{v:2, a:.actual, c:.counter, fable, opus, sonnet, haiku}' > "$state_file" 2>/dev/null
   else
-    jq -n '{a:0, c:0, fable:0, opus:0, sonnet:0, haiku:0}' > "$state_file" 2>/dev/null
+    jq -n '{v:2, a:0, c:0, fable:0, opus:0, sonnet:0, haiku:0}' > "$state_file" 2>/dev/null
   fi
 }
 
@@ -99,6 +109,15 @@ fi
 # transcript's history (resumed sessions carry hours of it). Set the baseline
 # silently; the next report will be a true delta.
 if [ ! -f "$state_file" ]; then
+  write_state
+  exit 0
+fi
+
+# State written before v2 priced every turn at one arbitrary main-loop model, so in a
+# session that switched models its counterfactual is not comparable with this version's.
+# Hook scripts hot-swap into running sessions, so treat an old or unreadable state file
+# like a missing baseline: rewrite it silently and report from the next stretch on.
+if [ "$(jq -r '.v // 1' "$state_file" 2>/dev/null)" != "2" ]; then
   write_state
   exit 0
 fi
