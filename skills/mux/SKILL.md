@@ -28,11 +28,12 @@ Quality is the constraint, cost is optimized within it. Route each task to the c
 | muxer:researcher | Sonnet | Web research with named sources. Prefer over general-purpose for research: a cheaper tier (the guard caps general-purpose at Opus) with a tighter sourcing contract. |
 | muxer:builder | Opus | Implementing and debugging code. The default for code changes. |
 | muxer:reviewer | Opus | Verifying completed work against the original intent. Read-only. |
+| muxer:copywriter | Opus | User-facing product prose: page copy, UI strings, error and empty states, store pages. Writes plain, human English from 7 rules built into its prompt and states only facts given in the brief. Returns a keyed copy map; builder uses the strings verbatim. |
 | muxer:arbiter | Fable (low effort) | Quick top-tier verdicts: taste checks on rendered output, design calls, plan sanity checks. Condensed question in, decision out. Billed at the Fable rate, but a fraction of oracle's thinking cost. |
 | muxer:oracle | Fable | Escalation: visual/creative direction, hardest design decisions. Billed at the Fable rate, so one shot with full context. |
 | muxer:codex | external | OpenAI Codex CLI. Work bills to the user's OpenAI account, zero Anthropic tokens. |
 | muxer:gemini | external | Google Gemini CLI. Work bills to the user's Google account, zero Anthropic tokens. Huge-context summarization. |
-| muxer:neon (paused) | Opus + external | Not registered in this version, so do not route to it and do not call agy yourself. Paused until Google clarifies its terms for calling agy from Claude Code; the agent file is kept in disabled/agents/neon.md. Product copy goes to the other tiers meanwhile. When enabled: user-facing product prose written by Gemini Neon through the agy CLI, with an Opus checker that verifies facts, limits, and placeholders against the brief and never rewrites the wording. |
+| muxer:neon (paused) | Opus + external | Not registered in this version, so do not route to it and do not call agy yourself. Paused until Google clarifies its terms for calling agy from Claude Code; the agent file is kept in disabled/agents/neon.md. Product copy goes to muxer:copywriter meanwhile. When enabled: user-facing product prose written by Gemini Neon through the agy CLI, with an Opus checker that verifies facts, limits, and placeholders against the brief and never rewrites the wording. |
 
 ## Cost table (API list prices per 1M tokens, in/out)
 

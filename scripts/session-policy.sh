@@ -10,12 +10,17 @@ model=$(printf '%s' "$input" | jq -r '.model // ""' 2>/dev/null || true)
 # muxer:neon is PAUSED as of v0.7.4: its agent file is parked in disabled/agents/neon.md until Google
 # clarifies its terms for calling agy from Claude Code. The bullet below is emitted only when the agent
 # is registered (agents/neon.md exists) and the agy CLI is on PATH, so moving the file back re-enables it.
-# Without the bullet, product copy stays with the other tiers.
+# Product copy has two possible delegates and at most one is listed: muxer:neon when it is available,
+# otherwise muxer:copywriter (Opus with built-in plain-English rules) when agents/copywriter.md exists.
 plugin_root=$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)
+copywriter_line=""
 neon_line=""
 if [ -n "$plugin_root" ] && [ -f "$plugin_root/agents/neon.md" ] && command -v agy >/dev/null 2>&1; then
   neon_line="
 - muxer:neon (Gemini Neon through the agy CLI, fact-checked by Opus): ALL user-facing product prose - web page copy, app and game UI strings, microcopy, error and empty states, onboarding, store pages, announcements. It outranks writer for anything a user reads in the shipped product; writer keeps docs, READMEs, comments, commit messages. Decide the list of strings yourself first, then brief neon with the surface each string sits on, per-string limits, every fact the copy may state, placeholders, and a voice sample only when the user has supplied one. Do not describe a tone of your own. It returns a keyed copy map: get that map BEFORE builder implements the surface, and hand builder the strings verbatim. The voice is Neon's by the user's choice, so no Claude model judges or edits the wording: not the checker, not builder, not reviewer or arbiter, not you. The taste-critical verification rule below does not apply to Neon copy. The Opus checker only verifies facts, limits, and placeholders against your brief, which is why the brief must list the facts in full. A string that states something false or breaks a limit goes back through neon with the reason; only the user rejects or rewrites copy on taste. A batch that includes hero copy (headlines, taglines, store-page leads) runs on Neon xhigh and can take 5 to 10 minutes, so send hero strings and UI strings as separate neon tasks in one message. Neon tokens bill to the Google account; the Opus checker bills as an Opus subagent. If neon reports agy or the Neon model unavailable, tell the user; do not fall back to Claude-written copy on your own."
+elif [ -n "$plugin_root" ] && [ -f "$plugin_root/agents/copywriter.md" ]; then
+  copywriter_line="
+- muxer:copywriter (Opus): ALL user-facing product prose - web page copy, app and game UI strings, microcopy, error and empty states, onboarding, store pages, announcements. It outranks writer for anything a user reads in the shipped product; writer keeps docs, READMEs, comments, commit messages. It writes plain, human English from a rule set built into its prompt and states only the facts you give it. Decide the list of strings yourself first, then brief it with the surface each string appears on, per-string limits, every fact the copy may state, placeholders, and a voice sample or style rules only when the user has supplied them. Do not describe a tone of your own. It returns a keyed copy map: get that map BEFORE builder implements the surface, and hand builder the strings verbatim. A key it marks BLOCKED needs a fact from the user; nobody invents that fact to fill the gap."
 fi
 
 common_policy='MUXER ROUTING POLICY (plugin: muxer). PRIME RULE: quality is the constraint, cost is optimized within it. Route each task to the cheapest model that can do it TO FULL QUALITY - and when unsure which tier suffices, route UP a tier. Substandard delegate output defeats the purpose: rework costs more than the tokens saved. Savings come from routing genuinely simple work down, never from stretching cheap models past their reliability.
@@ -29,7 +34,7 @@ Delegates:
 - muxer:researcher (Sonnet): web research - search, fetch, synthesize with named sources. Prefer over general-purpose for research: a cheaper tier (the model guard caps general-purpose at Opus) with a tighter sourcing contract.
 - muxer:reviewer (Opus): verify completed subagent work instead of re-reading diffs in the main loop.
 - muxer:arbiter (Fable at LOW reasoning effort): quick top-tier verdicts - taste checks on screenshots/rendered output, design and naming calls, plan sanity checks, resolving a reviewer ESCALATE. Fable judgment without deep-reasoning token burn; on judgment-shaped questions it beats Opus at comparable cost. Every token still costs the Fable rate and its input rate is 2x Opus, so hand it a condensed question, never bulk files.
-- muxer:codex / muxer:gemini: external CLIs (OpenAI Codex, Google Gemini) - delegated work costs zero Anthropic tokens. Bulk parallel work or second opinions.'"${neon_line}"'
+- muxer:codex / muxer:gemini: external CLIs (OpenAI Codex, Google Gemini) - delegated work costs zero Anthropic tokens. Bulk parallel work or second opinions.'"${neon_line}${copywriter_line}"'
 
 DELEGATION CONTRACT (violating this is how delegation fails):
 - Never hand off big meaty tasks. Scope every delegated task to a few files with explicit acceptance criteria stating how good the result must be. Never delegate ambiguity: resolve design decisions yourself first, or the delegate will resolve them wrong.

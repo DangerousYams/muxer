@@ -60,6 +60,7 @@ The delegates enforce quality on their side as well. `muxer:builder` refuses bri
 | `muxer:researcher` | Sonnet | Web research with named sources. |
 | `muxer:builder` | Opus | Implementation and debugging. |
 | `muxer:reviewer` | Opus | Adversarial verification of completed work. |
+| `muxer:copywriter` | Opus | User-facing product prose in plain English, limited to the facts in its brief. Returns a keyed copy map. |
 | `muxer:arbiter` | Fable, low effort | Quick top-tier verdicts on plans, design calls, and taste checks. |
 | `muxer:oracle` | Fable | Escalation tier for visual or creative direction and the hardest decisions. |
 | `muxer:codex` | external | Dispatches to OpenAI Codex CLI (`codex exec`), using zero Anthropic tokens. |
@@ -72,13 +73,29 @@ The delegates enforce quality on their side as well. `muxer:builder` refuses bri
 
 Fable input still costs double Opus input ($10 vs $5 per 1M tokens), so `muxer:arbiter` should receive a condensed question instead of a pile of files.
 
+### muxer:copywriter
+
+`muxer:copywriter` writes the text users read in the shipped product: page copy, UI strings, error and empty states, and store pages. It runs on Opus and follows 7 plain-English rules built into its prompt, each with before and after examples:
+
+1. Use ordinary verbs in place of editorial metaphors such as "sits," "holds," and "surfaces."
+2. Put the subject first and never invert a sentence for style.
+3. Name the person doing the action.
+4. Use everyday phrasing where the draft is stiff or clever.
+5. Split sentences that stack three ideas into one chain of commas.
+6. Translate engineering and internal jargon for the reader.
+7. Read every paragraph aloud before finishing and rewrite anything that sounds like a caption or a riddle.
+
+The agent states only facts given in its brief. When a fact is missing, it writes the string without that fact if the string still works. Otherwise it leaves a `[[NEEDS: ...]]` marker and reports the key as blocked. It measures length limits with a command and returns a keyed copy map, which the orchestrator hands to `muxer:builder` verbatim.
+
+A voice sample or style rules from the user take priority over the built-in rules. The agent also reads the "Writing rules" section of `~/.claude/CLAUDE.md` when that file has one. The session policy routes all user-facing product prose to `muxer:copywriter`, and `muxer:writer` keeps docs, READMEs, comments, and commit messages. When `muxer:neon` is enabled and `agy` is on `PATH`, the policy lists `muxer:neon` for that work in its place.
+
 ### muxer:neon
 
-`muxer:neon` is paused as of v0.7.4, until Google clarifies its terms of service for calling `agy` from Claude Code. The agent definition is kept in `disabled/agents/neon.md`, a folder Claude Code does not load agents from, so the delegate is not registered and the session policy never mentions it. While it is paused, product copy stays with `muxer:writer`, the same as on a machine without `agy`. To turn it back on, move the file back to `agents/neon.md`, bump the plugin version, and run the update command. The rest of this section describes the delegate as it works when enabled.
+`muxer:neon` is paused as of v0.7.4, until Google clarifies its terms of service for calling `agy` from Claude Code. The agent definition is kept in `disabled/agents/neon.md`, a folder Claude Code does not load agents from, so the delegate is not registered and the session policy never mentions it. While it is paused, product copy goes to `muxer:copywriter`. To turn it back on, move the file back to `agents/neon.md`, bump the plugin version, and run the update command. The rest of this section describes the delegate as it works when enabled.
 
 `muxer:neon` handles text that users read in the shipped product: page copy, UI strings, error and empty states, and store pages. Gemini Neon writes the copy through the `agy` CLI in its own voice, and an Opus checker verifies every string against the brief. Every claim must trace to a fact stated in the brief, and all limits and placeholders must hold. Neon never guesses: when the brief lacks a fact, it writes the string without that fact if the string can still do its job, and otherwise leaves a marker where the fact would go.
 
-A string that fails verification returns to Neon in the same conversation with the defect named, for up to 2 revision rounds. The Opus checker has no say on style and never rewrites wording, because preserving Neon's voice is the reason to use this delegate. Because `agy`'s print mode writes files without asking, Neon runs from an empty temporary folder with the context quoted into its brief. The session policy lists `muxer:neon` only when the agent is registered and `agy` is on `PATH`. When both hold, the policy routes all user-facing product prose to `muxer:neon` while `muxer:writer` keeps docs, READMEs, comments, and commit messages; when `agy` is absent, copy stays with `muxer:writer`. If `agy` is installed yet `muxer:neon` reports that `agy` or the Neon model is unavailable, the orchestrator tells you and does not fall back to Claude-written copy on its own.
+A string that fails verification returns to Neon in the same conversation with the defect named, for up to 2 revision rounds. The Opus checker has no say on style and never rewrites wording, because preserving Neon's voice is the reason to use this delegate. Because `agy`'s print mode writes files without asking, Neon runs from an empty temporary folder with the context quoted into its brief. The session policy lists `muxer:neon` only when the agent is registered and `agy` is on `PATH`. When both hold, the policy routes all user-facing product prose to `muxer:neon` while `muxer:writer` keeps docs, READMEs, comments, and commit messages; otherwise that prose goes to `muxer:copywriter`. If `agy` is installed yet `muxer:neon` reports that `agy` or the Neon model is unavailable, the orchestrator tells you and does not fall back to Claude-written copy on its own.
 
 `muxer:neon` requires the `agy` CLI installed and signed in, with a Neon model showing in `agy models`. Neon's tokens bill to the Google account and never appear in the cost receipt, while the Opus checker bills on Anthropic and is counted.
 

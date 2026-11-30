@@ -30,7 +30,8 @@ assert_not_contains "opus policy does not say Fable bills as credits" "credits" 
 assert_not_contains "opus policy makes no Max-plan billing claim" "Max" "$ctx"
 assert_not_contains "opus policy omits the never-delegate list" "NEVER DELEGATE" "$ctx"
 
-# --- muxer:neon bullet needs both the registered agent file and the agy CLI on PATH ---
+# --- product copy: muxer:neon needs its registered agent file and the agy CLI on PATH;
+# --- otherwise muxer:copywriter gets the bullet. At most one of the two is listed.
 stub=$(mktemp -d)
 mkdir -p "$stub/with" "$stub/without"
 ln -s "$(command -v jq)" "$stub/with/jq"
@@ -49,8 +50,10 @@ ctx=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext')
 assert_not_contains "shipped policy omits neon while it is paused" "neon" "$ctx"
 assert_not_contains "shipped policy does not mention agy while neon is paused" "agy" "$ctx"
 assert_contains "shipped policy keeps the delegation contract" "DELEGATION CONTRACT" "$ctx"
+assert_contains "shipped policy routes product prose to copywriter" "muxer:copywriter (Opus): ALL user-facing product prose" "$ctx"
+assert_contains "copywriter bullet is inside the delegate list" "DELEGATION CONTRACT" "${ctx#*muxer:copywriter}"
 
-# Dormant path: a copy of the plugin with the agent registered still gets the bullet.
+# Sandbox copies of the plugin cover each combination of registered agents and agy.
 sandbox=$(mktemp -d)
 mkdir -p "$sandbox/scripts" "$sandbox/agents"
 cp "$S" "$sandbox/scripts/session-policy.sh"
@@ -58,16 +61,28 @@ SB="$sandbox/scripts/session-policy.sh"
 out=$(printf '{"model":"claude-fable-5","session_id":"t"}' | PATH="$stub/with:/usr/bin:/bin" "$SB")
 ctx=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext')
 assert_not_contains "policy omits neon when the agent is not registered" "muxer:neon" "$ctx"
+assert_not_contains "policy omits copywriter when the agent is not registered" "muxer:copywriter" "$ctx"
+assert_contains "policy with no copy delegate keeps the delegation contract" "DELEGATION CONTRACT" "$ctx"
+
+printf -- '---\nname: copywriter\ndescription: stub\n---\n' > "$sandbox/agents/copywriter.md"
+out=$(printf '{"model":"claude-opus-4-8","session_id":"t"}' | PATH="$stub/with:/usr/bin:/bin" "$SB")
+assert_valid_json "policy with registered copywriter emits valid JSON" "$out"
+ctx=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext')
+assert_contains "policy routes product prose to copywriter when only it is registered" "muxer:copywriter (Opus)" "$ctx"
+assert_not_contains "policy omits neon when only copywriter is registered" "muxer:neon" "$ctx"
+
 printf -- '---\nname: neon\ndescription: stub\n---\n' > "$sandbox/agents/neon.md"
 out=$(printf '{"model":"claude-fable-5","session_id":"t"}' | PATH="$stub/with:/usr/bin:/bin" "$SB")
 assert_valid_json "policy with registered neon and agy emits valid JSON" "$out"
 ctx=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext')
 assert_contains "policy routes product prose to neon when registered and agy exists" "muxer:neon (Gemini Neon through the agy CLI" "$ctx"
-assert_contains "neon bullet sits inside the delegate list" "DELEGATION CONTRACT" "${ctx#*muxer:neon}"
+assert_contains "neon bullet is inside the delegate list" "DELEGATION CONTRACT" "${ctx#*muxer:neon}"
+assert_not_contains "policy lists only neon when neon is available" "muxer:copywriter" "$ctx"
 out=$(printf '{"model":"claude-fable-5","session_id":"t"}' | PATH="$stub/without:/usr/bin:/bin" "$SB")
 assert_valid_json "policy without agy emits valid JSON" "$out"
 ctx=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext')
 assert_not_contains "policy omits neon when agy is missing" "muxer:neon" "$ctx"
+assert_contains "policy falls back to copywriter when agy is missing" "muxer:copywriter (Opus)" "$ctx"
 assert_contains "policy without agy keeps the delegation contract" "DELEGATION CONTRACT" "$ctx"
 rm -rf "$stub" "$sandbox"
 

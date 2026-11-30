@@ -36,6 +36,9 @@ for f in "$root"/agents/*.md "$root"/disabled/agents/*.md "$root"/skills/*/SKILL
   fi
 done
 
+# Product copy is written at Opus tier, never below.
+assert_eq "copywriter is pinned to opus" "opus" "$(sed -n 's/^model: *//p' "$root/agents/copywriter.md" | head -1)"
+
 # Full harness validation when the claude CLI is around; skipped cleanly otherwise.
 if command -v claude >/dev/null 2>&1; then
   if claude plugin validate "$root" >/dev/null 2>&1; then
