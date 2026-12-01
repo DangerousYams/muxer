@@ -39,18 +39,23 @@ ln -s "$(command -v jq)" "$stub/without/jq"
 printf '#!/bin/sh\nexit 0\n' > "$stub/with/agy"
 chmod +x "$stub/with/agy"
 
-# Shipped state: neon is paused. The agent file is parked outside agents/, so the policy
-# never mentions it, even on a machine that has agy. Flip these when neon is re-enabled.
+# Shipped state: neon is enabled. The agent file is registered under agents/, so the policy
+# routes product prose to neon on a machine that has agy and to copywriter on one that does not.
+# Flip these if neon is parked in disabled/agents/ again.
 root=$(cd "$here/.." && pwd)
-if [ ! -e "$root/agents/neon.md" ]; then _ok "neon agent is not registered"; else _bad "neon agent is not registered" "no agents/neon.md" "file exists"; fi
-if [ -f "$root/disabled/agents/neon.md" ]; then _ok "neon agent file is kept in disabled/agents"; else _bad "neon agent file is kept in disabled/agents" "disabled/agents/neon.md" "missing"; fi
+if [ -f "$root/agents/neon.md" ]; then _ok "neon agent is registered"; else _bad "neon agent is registered" "agents/neon.md" "missing"; fi
+if [ ! -e "$root/disabled/agents/neon.md" ]; then _ok "no parked copy of the neon agent"; else _bad "no parked copy of the neon agent" "no disabled/agents/neon.md" "file exists"; fi
 out=$(printf '{"model":"claude-fable-5","session_id":"t"}' | PATH="$stub/with:/usr/bin:/bin" "$S")
 assert_valid_json "shipped policy with agy emits valid JSON" "$out"
 ctx=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext')
-assert_not_contains "shipped policy omits neon while it is paused" "neon" "$ctx"
-assert_not_contains "shipped policy does not mention agy while neon is paused" "agy" "$ctx"
-assert_contains "shipped policy keeps the delegation contract" "DELEGATION CONTRACT" "$ctx"
-assert_contains "shipped policy routes product prose to copywriter" "muxer:copywriter (Opus): ALL user-facing product prose" "$ctx"
+assert_contains "shipped policy routes product prose to neon when agy exists" "muxer:neon (Gemini Neon through the agy CLI" "$ctx"
+assert_contains "shipped neon bullet is inside the delegate list" "DELEGATION CONTRACT" "${ctx#*muxer:neon}"
+assert_not_contains "shipped policy lists only neon when agy exists" "muxer:copywriter" "$ctx"
+out=$(printf '{"model":"claude-fable-5","session_id":"t"}' | PATH="$stub/without:/usr/bin:/bin" "$S")
+assert_valid_json "shipped policy without agy emits valid JSON" "$out"
+ctx=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext')
+assert_not_contains "shipped policy omits neon without agy" "muxer:neon" "$ctx"
+assert_contains "shipped policy routes product prose to copywriter without agy" "muxer:copywriter (Opus): ALL user-facing product prose" "$ctx"
 assert_contains "copywriter bullet is inside the delegate list" "DELEGATION CONTRACT" "${ctx#*muxer:copywriter}"
 
 # Sandbox copies of the plugin cover each combination of registered agents and agy.

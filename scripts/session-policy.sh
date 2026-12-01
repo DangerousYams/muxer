@@ -7,11 +7,10 @@ command -v jq >/dev/null 2>&1 || exit 0
 input=$(cat 2>/dev/null || true)
 model=$(printf '%s' "$input" | jq -r '.model // ""' 2>/dev/null || true)
 
-# muxer:neon is PAUSED as of v0.7.4: its agent file is parked in disabled/agents/neon.md until Google
-# clarifies its terms for calling agy from Claude Code. The bullet below is emitted only when the agent
-# is registered (agents/neon.md exists) and the agy CLI is on PATH, so moving the file back re-enables it.
-# Product copy has two possible delegates and at most one is listed: muxer:neon when it is available,
-# otherwise muxer:copywriter (Opus with built-in plain-English rules) when agents/copywriter.md exists.
+# Product copy has two possible delegates and at most one is listed. muxer:neon gets the bullet when its
+# agent is registered (agents/neon.md exists) and the agy CLI is on PATH. Otherwise muxer:copywriter
+# (Opus with built-in plain-English rules) gets it when agents/copywriter.md exists. Moving neon.md out
+# of agents/ (to disabled/agents/, as v0.7.4 through v0.8.1 did) parks the neon route without a code change.
 plugin_root=$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)
 copywriter_line=""
 neon_line=""

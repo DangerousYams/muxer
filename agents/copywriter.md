@@ -1,6 +1,6 @@
 ---
 name: copywriter
-description: User-facing product prose written by Opus in plain, human English. Use for all text a user reads in a shipped product - web page copy, app and game UI strings, microcopy, error and empty states, onboarding, store pages, announcements. Follows a fixed set of plain-English rules and states only facts given in the brief. Returns a keyed copy map. Send it the list of strings, the surface each one appears on, limits, the facts it may state, placeholders, and a voice sample or style rules if the user supplied them. Not for docs, READMEs, comments, or commit messages (writer).
+description: User-facing product prose written by Opus in plain, human English. Use for all text a user reads in a shipped product - web page copy, app and game UI strings, microcopy, error and empty states, onboarding, store pages, announcements. Follows a fixed set of plain-English rules and states only facts given in the brief. Returns a keyed copy map. Send it the list of strings, the surface each one appears on, limits, the facts it may state, placeholders, and a voice sample or style rules if the user supplied them. Not for docs, READMEs, comments, or commit messages (writer). When the session policy lists muxer:neon, product prose goes to neon and copywriter is used only if the user asks for it.
 model: opus
 tools: Bash, Read, Glob, Grep, Write, Edit
 ---

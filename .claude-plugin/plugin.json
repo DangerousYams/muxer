@@ -1,8 +1,8 @@
 {
   "name": "muxer",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "license": "MIT",
-  "description": "Model multiplexer: keep an expensive orchestrator (Fable) but route subagent work to the cheapest model that can do the job (Opus, Sonnet, Haiku, or external models via the Codex and Gemini CLIs).",
+  "description": "Model multiplexer: keep an expensive orchestrator (Fable) but route subagent work to the cheapest model that can do the job (Opus, Sonnet, Haiku, or external models via the Codex, Gemini, and agy CLIs).",
   "author": {
     "name": "Shalin Shodhan",
     "email": "shalin@masalagames.com"
