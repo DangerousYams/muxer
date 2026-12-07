@@ -66,6 +66,7 @@ The delegates enforce quality on their side as well. `muxer:builder` refuses bri
 | `muxer:codex` | external | Dispatches to OpenAI Codex CLI (`codex exec`), using zero Anthropic tokens. |
 | `muxer:gemini` | external | Dispatches to Google Gemini CLI (`gemini -p`), using zero Anthropic tokens. |
 | `muxer:neon` | Opus + external | User-facing product prose written by Gemini Neon through the `agy` CLI, verified for factual accuracy by an Opus checker that leaves the wording alone. |
+| `muxer:neon-consult` | Opus + external | Work other than product copy done by Gemini Neon at xhigh effort through the `agy` CLI, such as reviews, tuning passes, second opinions, docs, and fixes, with Neon's claims checked by an Opus wrapper. Runs only when you ask for Neon by name. |
 
 ### muxer:arbiter
 
@@ -94,6 +95,21 @@ A voice sample or style rules from the user take priority over the built-in rule
 `muxer:neon` handles text that users read in the shipped product: page copy, UI strings, error and empty states, and store pages. Gemini Neon writes the copy through the `agy` CLI in its own voice, and an Opus checker verifies every string against the brief. Every claim must trace to a fact stated in the brief, and all limits and placeholders must hold. Neon never guesses: when the brief lacks a fact, it writes the string without that fact if the string can still do its job, and otherwise leaves a marker where the fact would go.
 
 A string that fails verification returns to Neon in the same conversation with the defect named, for up to 2 revision rounds. The Opus checker has no say on style and never rewrites wording, because preserving Neon's voice is the reason to use this delegate. Because `agy`'s print mode writes files without asking, Neon runs from an empty temporary folder with the context quoted into its brief. The session policy lists `muxer:neon` only when `agy` is on `PATH`. When `agy` is present, the policy routes all user-facing product prose to `muxer:neon` while `muxer:writer` keeps docs, READMEs, comments, and commit messages; when `agy` is absent, that prose goes to `muxer:copywriter`. If `agy` is installed yet `muxer:neon` reports that `agy` or the Neon model is unavailable, the orchestrator tells you and does not fall back to Claude-written copy on its own.
+
+### Neon on demand
+
+`muxer:neon-consult` hands Gemini Neon work other than product copy: a review of code or UI, a tuning pass on a game economy or config, a second opinion on a plan, a written doc, or a fix. It runs only when you ask for Neon by name, as in "have Neon review my UI" or "have Neon do a tuning pass on the economy". The orchestrator never routes work to it on its own and never uses it in place of `muxer:reviewer` or `muxer:arbiter`. Product copy still goes to `muxer:neon`.
+
+The orchestrator gives Neon one of 2 access levels. Read access covers reviews and second opinions. Neon is told to change nothing in the project, and the report lists any file that did change. Edit access applies only when you asked for a change or a written file, and the brief names the paths Neon may change. After an edit pass Neon's changes stay uncommitted in the working tree, and `muxer:reviewer` checks that diff before the job counts as done.
+
+You get back Neon's findings in its own words and order. An Opus checker looks at what each finding cites and tags it CONFIRMED, UNCONFIRMED or WRONG, and it drops none of them. The report also lists the files that changed and any process Neon probably left running, and the agent reverts nothing and stops no process. The orchestrator shows you every finding with its tag and acts on none until you say which to take up.
+
+Neon can run commands and open image files, so a visual review works from screenshots or a running app instead of from code alone. The orchestrator starts the app through `muxer:runner` or captures screenshots through `muxer:pilot`, then passes the URL or the file paths in the brief.
+
+`agy` runs without `--dangerously-skip-permissions` unless you approve that flag, in the session or in your standing instructions. When `agy` denies a tool in print mode, the agent reports the denied tool and stops without changing `agy` settings or handing the job to a Claude model. You can then approve the flag and ask again.
+
+An xhigh run takes roughly 5 to 15 minutes. Neon tokens bill to your Google account, and the wrapper bills as an Opus subagent.
+
 ## Cost reporting
 
 `muxer` gives you a pre-task estimate from the orchestrator and a measured receipt from a `Stop` hook afterward.
@@ -108,7 +124,7 @@ muxer: this stretch cost ~$1.25 (opus $0.58 + haiku $0.68) vs ~$3.95 all-opus. S
 
 The same script runs as a `SessionStart` hook with the argument `baseline`, snapshotting the transcript's running totals whenever a session starts, resumes, or clears. Without that baseline, the first report of a resumed session would bill the transcript's entire history to "this stretch", which can add up to hundreds of dollars in a long-lived session. If the baseline is missing, the first `Stop` call sets it silently without printing a report.
 
-The receipt has 2 blind spots. Work run through `muxer:codex` or `muxer:gemini` bills externally and never appears in Claude Code transcripts, so it is absent here; the same applies to the Neon half of `muxer:neon`, while its Opus checker is counted. In addition, the un-muxed counterfactual is approximate because a single-model run would not have paid for subagents re-reading context. Every figure is a rough estimate at list prices and does not reflect an invoice.
+The receipt has 2 blind spots. Work run through `muxer:codex` or `muxer:gemini` bills externally and never appears in Claude Code transcripts, so it is absent here; the same applies to the Neon half of `muxer:neon` and of `muxer:neon-consult`, while their Opus checkers are counted. In addition, the un-muxed counterfactual is approximate because a single-model run would not have paid for subagents re-reading context. Every figure is a rough estimate at list prices and does not reflect an invoice.
 
 ## Installation
 
@@ -137,7 +153,7 @@ npm install -g @openai/codex      # then run `codex` once to sign in (ChatGPT ac
 npm install -g @google/gemini-cli # then run `gemini` once to sign in
 ```
 
-`muxer:neon` requires the `agy` CLI installed and signed in, with a Neon model showing in `agy models`.
+`muxer:neon` and `muxer:neon-consult` require the `agy` CLI installed and signed in, with a Neon model showing in `agy models`.
 
 `muxer:pilot` requires browser tools in the session. Normally that is the Claude in Chrome extension, though any browser MCP such as Playwright also works. When no browser tool is connected, `muxer:pilot` stops and reports the missing prerequisite without driving anything.
 

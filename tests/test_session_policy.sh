@@ -51,10 +51,18 @@ ctx=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext')
 assert_contains "shipped policy routes product prose to neon when agy exists" "muxer:neon (Gemini Neon through the agy CLI" "$ctx"
 assert_contains "shipped neon bullet is inside the delegate list" "DELEGATION CONTRACT" "${ctx#*muxer:neon}"
 assert_not_contains "shipped policy lists only neon when agy exists" "muxer:copywriter" "$ctx"
+# On-demand Neon (muxer:neon-consult) has its own agent file and the same agy gate.
+if [ -f "$root/agents/neon-consult.md" ]; then _ok "neon-consult agent is registered"; else _bad "neon-consult agent is registered" "agents/neon-consult.md" "missing"; fi
+assert_contains "shipped policy lists neon-consult when agy exists" "muxer:neon-consult (Gemini Neon at xhigh through the agy CLI" "$ctx"
+assert_contains "shipped neon-consult bullet is on demand only" "ON DEMAND ONLY" "$ctx"
+assert_contains "shipped neon-consult bullet follows the neon bullet" "muxer:neon-consult" "${ctx#*muxer:neon (Gemini Neon through the agy CLI}"
+assert_contains "shipped neon-consult bullet is inside the delegate list" "DELEGATION CONTRACT" "${ctx#*muxer:neon-consult}"
+assert_eq "shipped policy lists neon-consult once" "1" "$(printf '%s\n' "$ctx" | grep -c '^- muxer:neon-consult ')"
 out=$(printf '{"model":"claude-fable-5","session_id":"t"}' | PATH="$stub/without:/usr/bin:/bin" "$S")
 assert_valid_json "shipped policy without agy emits valid JSON" "$out"
 ctx=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext')
 assert_not_contains "shipped policy omits neon without agy" "muxer:neon" "$ctx"
+assert_not_contains "shipped policy omits neon-consult without agy" "muxer:neon-consult" "$ctx"
 assert_contains "shipped policy routes product prose to copywriter without agy" "muxer:copywriter (Opus): ALL user-facing product prose" "$ctx"
 assert_contains "copywriter bullet is inside the delegate list" "DELEGATION CONTRACT" "${ctx#*muxer:copywriter}"
 
@@ -89,6 +97,23 @@ ctx=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext')
 assert_not_contains "policy omits neon when agy is missing" "muxer:neon" "$ctx"
 assert_contains "policy falls back to copywriter when agy is missing" "muxer:copywriter (Opus)" "$ctx"
 assert_contains "policy without agy keeps the delegation contract" "DELEGATION CONTRACT" "$ctx"
+
+# neon-consult is gated on its own file and agy, independent of which product-copy delegate is listed.
+rm -f "$sandbox/agents/neon.md"
+printf -- '---\nname: neon-consult\ndescription: stub\n---\n' > "$sandbox/agents/neon-consult.md"
+out=$(printf '{"model":"claude-opus-4-8","session_id":"t"}' | PATH="$stub/with:/usr/bin:/bin" "$SB")
+assert_valid_json "policy with neon-consult and copywriter emits valid JSON" "$out"
+ctx=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext')
+assert_contains "policy lists neon-consult without the neon agent" "muxer:neon-consult (Gemini Neon at xhigh through the agy CLI" "$ctx"
+assert_contains "policy keeps copywriter next to neon-consult" "muxer:copywriter (Opus)" "$ctx"
+assert_contains "neon-consult bullet follows the copywriter bullet" "muxer:neon-consult" "${ctx#*muxer:copywriter (Opus)}"
+out=$(printf '{"model":"claude-opus-4-8","session_id":"t"}' | PATH="$stub/without:/usr/bin:/bin" "$SB")
+ctx=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext')
+assert_not_contains "policy omits neon-consult when agy is missing" "muxer:neon-consult" "$ctx"
+rm -f "$sandbox/agents/neon-consult.md"
+out=$(printf '{"model":"claude-opus-4-8","session_id":"t"}' | PATH="$stub/with:/usr/bin:/bin" "$SB")
+ctx=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext')
+assert_not_contains "policy omits neon-consult when the agent is not registered" "muxer:neon-consult" "$ctx"
 rm -rf "$stub" "$sandbox"
 
 # --- resilience ---

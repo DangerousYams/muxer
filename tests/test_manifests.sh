@@ -39,6 +39,11 @@ done
 # Product copy is written at Opus tier, never below.
 assert_eq "copywriter is pinned to opus" "opus" "$(sed -n 's/^model: *//p' "$root/agents/copywriter.md" | head -1)"
 assert_eq "neon's fact checker is pinned to opus" "opus" "$(sed -n 's/^model: *//p' "$root/agents/neon.md" | head -1)"
+assert_eq "neon-consult's claim checker is pinned to opus" "opus" "$(sed -n 's/^model: *//p' "$root/agents/neon-consult.md" | head -1)"
+# The neon-consult wrapper never edits project files; only Neon does, through agy.
+# A missing tools: line would inherit every tool, Edit included, so it must be present.
+if grep -q '^tools:' "$root/agents/neon-consult.md"; then _ok "neon-consult declares its tools"; else _bad "neon-consult declares its tools" "a tools: line" "missing"; fi
+assert_not_contains "neon-consult has no Edit tool" "Edit" "$(sed -n 's/^tools: *//p' "$root/agents/neon-consult.md" | head -1)"
 
 # Full harness validation when the claude CLI is around; skipped cleanly otherwise.
 if command -v claude >/dev/null 2>&1; then
