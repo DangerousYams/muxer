@@ -11,7 +11,8 @@ S="$here/../scripts/session-policy.sh"
 # dir so no test reads the real home, and clear the env vars that override them.
 evalstate=$(mktemp -d)
 export MUXER_CACHE_DIR="$evalstate/cache" MUXER_STATE_DIR="$evalstate/state"
-unset MUXER_EVAL MUXER_REFS_CMD MUXER_NUDGES MUXER_CONTEXT MUXER_CONTEXT_WARN_TOKENS MUXER_AGENT_WARN_TOKENS
+unset MUXER_EVAL MUXER_REFS_CMD MUXER_NUDGES MUXER_CONTEXT MUXER_CONTEXT_WARN_TOKENS MUXER_AGENT_WARN_TOKENS \
+  MUXER_CONTEXT_MAX_COMPACTS
 
 # --- fable session: orchestrator brief, no oracle escalation ---
 out=$(printf '{"model":"claude-fable-5","session_id":"t"}' | "$S")
@@ -36,7 +37,7 @@ assert_not_contains "opus policy does not say Fable bills as credits" "credits" 
 assert_not_contains "opus policy makes no Max-plan billing claim" "Max" "$ctx"
 assert_not_contains "opus policy omits the never-delegate list" "NEVER DELEGATE" "$ctx"
 
-# --- delegation nudges and the HAND-OFF paragraph ---
+# --- delegation nudges ---
 # Fixed inputs: eval mode on, no agy on PATH, a fixed cwd and no CLAUDE_PROJECT_DIR, so the text
 # does not depend on the machine. nudge_ctx MODEL [CWD-JSON-FIELD] prints the additionalContext.
 nl=$'\n'
@@ -52,44 +53,23 @@ nudge_task="- Never hand off big meaty tasks. A delegated task is one step with 
 nudge_batch="- Batch independent delegations, and independent tool calls, in a single message. Status logging (task lists, progress notes) rides in the same message as the next action, never in a turn of its own. Subagent reports are your source of truth - do not redo their reading."
 nudge_taste="never Sonnet/Haiku regardless of cost hints. Verify it at the TOP tier from actual rendered output (screenshots, recordings) - code review and headless probes cannot judge whether it looks right. Ask the capturing agent for one contact sheet per phase and send it to muxer:arbiter, so the verdict and the pixels stay out of the main loop. Open a full-size frame only for what arbiter flags or for a detail check (text rendering, alignment).${nl}- Escalation ladder:"
 nudge_verify="VERIFYING taste-critical output (send one contact sheet per phase to muxer:arbiter - same model, so quality holds and the pixels stay out of your context; open a full-size frame yourself only for what arbiter flags), final integration"
-nudge_handoff="do not redo their reading.${nl}${nl}HAND-OFF. When main context passes 200k tokens, stop at the next phase boundary, write ~/.claude/evidence/demo/handoff.md (state, decisions made, next steps, open questions, files in play) and ask the user to restart the session from it. A muxer note tells you when the line is crossed.${nl}${nl}EVAL (mode: on"
+# The last DELEGATION CONTRACT bullet, exactly one blank line, then the EVAL block.
+nudge_eval="do not redo their reading.${nl}${nl}EVAL (mode: on"
 for model in claude-fable-5-2 claude-opus-4-8; do
   ctx=$(nudge_ctx "$model")
   assert_contains "$model policy batches related lookups into one scout brief" "$nudge_scout" "$ctx"
   assert_contains "$model policy sizes a delegated task as one step with one check" "$nudge_task" "$ctx"
   assert_contains "$model policy batches tool calls and status logging" "$nudge_batch" "$ctx"
   assert_contains "$model policy verifies taste from a contact sheet per phase" "$nudge_taste" "$ctx"
-  assert_contains "$model policy puts HAND-OFF right after the delegation contract" "$nudge_handoff" "$ctx"
+  assert_contains "$model policy puts the EVAL block one blank line after the delegation contract" "$nudge_eval" "$ctx"
   assert_not_contains "$model policy drops the old task-scope sentence" "Scope every delegated task to a few files" "$ctx"
   assert_not_contains "$model policy drops the old view-it-yourself advice" "view the rendered result yourself" "$ctx"
   assert_not_contains "$model policy drops the old arbiter eyeball sentence" "affordable way to get that top-tier eyeball" "$ctx"
-  assert_eq "$model policy lists HAND-OFF once" "1" "$(printf '%s\n' "$ctx" | grep -c '^HAND-OFF\. ')"
 done
 assert_contains "fable policy sends one contact sheet per phase to arbiter" "$nudge_verify" "$(nudge_ctx claude-fable-5-2)"
 
-# The hand-off path: CLAUDE_PROJECT_DIR first, then the cwd of the hook input, then a placeholder.
-ctx=$(nudge_ctx claude-fable-5-2)
-assert_contains "hand-off path uses the cwd basename" "~/.claude/evidence/demo/handoff.md" "$ctx"
-ctx=$(nudge_ctx claude-opus-4-8 ',"cwd":"/tmp/demo/"')
-assert_contains "hand-off path ignores a trailing slash on cwd" "~/.claude/evidence/demo/handoff.md" "$ctx"
-ctx=$(printf '{"model":"claude-fable-5-2","session_id":"t","cwd":"/tmp/demo"}' | CLAUDE_PROJECT_DIR=/x/other MUXER_EVAL=on PATH="$nstub:/usr/bin:/bin" "$S" | jq -r '.hookSpecificOutput.additionalContext')
-assert_contains "hand-off path prefers CLAUDE_PROJECT_DIR" "~/.claude/evidence/other/handoff.md" "$ctx"
-assert_not_contains "hand-off path ignores cwd when CLAUDE_PROJECT_DIR is set" "evidence/demo/" "$ctx"
-ctx=$(nudge_ctx claude-fable-5-2 '')
-assert_contains "hand-off path without a project names a placeholder" "write ~/.claude/evidence/<project>/handoff.md (state" "$ctx"
-ctx=$(nudge_ctx claude-fable-5-2 ',"cwd":"/"')
-assert_contains "hand-off path for cwd / names a placeholder" "~/.claude/evidence/<project>/handoff.md" "$ctx"
-
-# The sizes in the policy follow the hook thresholds: MUXER_CONTEXT_WARN_TOKENS for the HAND-OFF
-# line (report-cost.sh) and MUXER_AGENT_WARN_TOKENS for the task-size aim (nudge-agent-size.sh).
-# A value that is not a whole number above 0 falls back to the hook default.
-ctx=$(MUXER_CONTEXT_WARN_TOKENS=120000 nudge_ctx claude-fable-5-2)
-assert_contains "HAND-OFF names MUXER_CONTEXT_WARN_TOKENS=120000 as 120k" "When main context passes 120k tokens, stop" "$ctx"
-assert_not_contains "HAND-OFF drops the default size when the threshold is set" "passes 200k tokens" "$ctx"
-for v in abc 0; do
-  ctx=$(MUXER_CONTEXT_WARN_TOKENS=$v nudge_ctx claude-opus-4-8)
-  assert_contains "HAND-OFF falls back to 200k for MUXER_CONTEXT_WARN_TOKENS=$v" "When main context passes 200k tokens, stop" "$ctx"
-done
+# The task-size aim follows the nudge-agent-size.sh threshold, MUXER_AGENT_WARN_TOKENS. A value
+# that is not a whole number above 0 falls back to the hook default.
 ctx=$(MUXER_AGENT_WARN_TOKENS=100000 nudge_ctx claude-fable-5-2)
 assert_contains "task-size aim names MUXER_AGENT_WARN_TOKENS=100000 as 100k" "touches a few files and aims under 100k tokens of agent context;" "$ctx"
 assert_not_contains "task-size aim drops the default size when the threshold is set" "aims under 150k tokens" "$ctx"
@@ -98,34 +78,96 @@ assert_contains "task-size aim falls back to 150k for MUXER_AGENT_WARN_TOKENS=ab
 ctx=$(MUXER_AGENT_WARN_TOKENS=100000 MUXER_NUDGES=off nudge_ctx claude-opus-4-8)
 assert_contains "task-size aim stays when nudges are off" "aims under 100k tokens of agent context;" "$ctx"
 
-# The note sentence is a promise of the report-cost.sh context note, so it goes when that note is
-# off: MUXER_CONTEXT=off, MUXER_NUDGES=off, or nudges.off in the cache dir. The rest stays.
-handoff_rest="do not redo their reading.${nl}${nl}HAND-OFF. When main context passes 200k tokens, stop at the next phase boundary, write ~/.claude/evidence/demo/handoff.md (state, decisions made, next steps, open questions, files in play) and ask the user to restart the session from it.${nl}${nl}EVAL (mode: on"
-handoff_note="A muxer note tells you when the line is crossed."
-ctx=$(nudge_ctx claude-fable-5-2)
-assert_contains "HAND-OFF promises the note when nudges are on" "$handoff_note" "$ctx"
-ctx=$(MUXER_CONTEXT=off nudge_ctx claude-fable-5-2)
-assert_contains "MUXER_CONTEXT=off keeps the rest of HAND-OFF" "$handoff_rest" "$ctx"
-assert_not_contains "MUXER_CONTEXT=off drops the note sentence" "$handoff_note" "$ctx"
-ctx=$(MUXER_NUDGES=off nudge_ctx claude-opus-4-8)
-assert_contains "MUXER_NUDGES=off keeps the rest of HAND-OFF" "$handoff_rest" "$ctx"
-assert_not_contains "MUXER_NUDGES=off drops the note sentence" "$handoff_note" "$ctx"
-mkdir -p "$MUXER_CACHE_DIR"
-: > "$MUXER_CACHE_DIR/nudges.off"
-ctx=$(nudge_ctx claude-fable-5-2)
-assert_contains "nudges.off keeps the rest of HAND-OFF" "$handoff_rest" "$ctx"
-assert_not_contains "nudges.off drops the note sentence" "$handoff_note" "$ctx"
-rm -f "$MUXER_CACHE_DIR/nudges.off"
-ctx=$(MUXER_CONTEXT=on nudge_ctx claude-fable-5-2)
-assert_contains "MUXER_CONTEXT=on keeps the note sentence" "$handoff_note" "$ctx"
-
-# Size: the Fable-session policy (no agy, eval on, plugin root written as /plugin) stays within
-# 900 bytes of the v0.11.0 text, which measured 11605 bytes under the same inputs.
+# Size: the Fable-session policy (no agy, eval on, plugin root written as /plugin) has a byte cap.
+# It was 12692: the v0.11.0 text measured 11605 bytes under the same inputs, plus 900 bytes of room,
+# plus 187 bytes of /compact wording. Removing the HAND-OFF paragraph took 475 bytes out of the
+# measured text, so the cap is now 12217.
 ctx=$(nudge_ctx claude-fable-5-2)
 root=$(cd "$here/.." && pwd)
 ctx=${ctx//$root//plugin}
 size=$(printf '%s' "$ctx" | wc -c | tr -d ' ')
-if [ "$size" -le 12505 ]; then _ok "fable policy is at most 12505 bytes ($size)"; else _bad "fable policy is at most 12505 bytes" "<= 12505" "$size"; fi
+if [ "$size" -le 12217 ]; then _ok "fable policy is at most 12217 bytes ($size)"; else _bad "fable policy is at most 12217 bytes" "<= 12217" "$size"; fi
+
+# --- no hand-off or compaction text ---
+# The policy has no hand-off paragraph and no COMPACTED line, keeps no compaction count, and reads
+# no MUXER_CONTEXT variable. Every hook source gives the same text. src_out CACHE MODEL SOURCE
+# prints the raw hook output with that cache dir; ctx_of OUTPUT prints its policy text. Each run
+# gets its own cache dir. Byte comparisons append x to each output so $( ) keeps trailing newlines.
+src_out() {
+  # Source none sends an input with no source key.
+  field=",\"source\":\"$3\""
+  [ "$3" = none ] && field=""
+  printf '{"model":"%s","session_id":"s1","cwd":"/tmp/demo"%s}' "$2" "$field" \
+    | env -u CLAUDE_PROJECT_DIR MUXER_EVAL=on MUXER_CACHE_DIR="$1" PATH="$nstub:/usr/bin:/bin" "$S"
+}
+ctx_of() { printf '%s' "$1" | jq -r '.hookSpecificOutput.additionalContext'; }
+# same_bytes DESC A B passes when the two strings are byte for byte equal.
+same_bytes() {
+  if [ "$2" = "$3" ]; then _ok "$1"; else _bad "$1" "${#2} identical bytes" "${#3} bytes that differ"; fi
+}
+cbase="$evalstate/sources"
+mkdir -p "$cbase"
+n=0
+next_cache() { n=$((n + 1)); cache="$cbase/c$n"; mkdir -p "$cache"; }
+
+for model in claude-fable-5-2 claude-opus-4-8; do
+  for src in startup resume clear compact fork none; do
+    next_cache
+    ctx=$(ctx_of "$(src_out "$cache" "$model" "$src")")
+    for word in HAND-OFF handoff.md COMPACTED /compact "Compactions so far"; do
+      assert_not_contains "$model source $src has no '$word'" "$word" "$ctx"
+    done
+  done
+
+  # Source compact gives the startup output, byte for byte, for the same model and session id.
+  next_cache; startup=$(src_out "$cache" "$model" startup; printf x)
+  next_cache; compact=$(src_out "$cache" "$model" compact; printf x)
+  same_bytes "$model source compact output equals source startup output" "$startup" "$compact"
+  assert_eq "$model compact run in a fresh cache dir creates no .compacts file" "" "$(find "$cache" -name '*.compacts*')"
+
+  # Source fork, and an input with no source key, give the startup output too.
+  for src in fork none; do
+    next_cache; out=$(src_out "$cache" "$model" "$src"; printf x)
+    same_bytes "$model source $src output equals source startup output" "$startup" "$out"
+  done
+
+  # A counter file left by an older version is neither read nor changed.
+  next_cache; printf '5\n' > "$cache/s1.compacts"
+  out=$(src_out "$cache" "$model" compact; printf x)
+  assert_eq "$model compact run leaves an existing counter at 5" "5" "$(cat "$cache/s1.compacts")"
+  assert_eq "$model compact run adds no file next to an existing counter" "s1.compacts" "$(find "$cache" -name '*.compacts*' -exec basename {} \;)"
+  same_bytes "$model output with an existing counter of 5 equals the startup output" "$startup" "$out"
+
+  # The old context switches change nothing.
+  next_cache; out=$(MUXER_CONTEXT_WARN_TOKENS=300000 src_out "$cache" "$model" startup; printf x)
+  same_bytes "$model output with MUXER_CONTEXT_WARN_TOKENS=300000 equals the default" "$startup" "$out"
+  next_cache; out=$(MUXER_CONTEXT_MAX_COMPACTS=0 src_out "$cache" "$model" startup; printf x)
+  same_bytes "$model output with MUXER_CONTEXT_MAX_COMPACTS=0 equals the default" "$startup" "$out"
+  next_cache; out=$(MUXER_CONTEXT=off src_out "$cache" "$model" startup; printf x)
+  same_bytes "$model output with MUXER_CONTEXT=off equals the default" "$startup" "$out"
+
+  # The line after the last DELEGATION CONTRACT bullet is blank and the next starts the EVAL block.
+  ctx=$(ctx_of "${startup%x}")
+  ln_bullet=$(printf '%s\n' "$ctx" | grep -n 'do not redo their reading\.$' | cut -d: -f1)
+  assert_eq "$model policy ends the delegation contract once" "1" "$(printf '%s\n' "$ln_bullet" | grep -c .)"
+  assert_eq "$model policy has a blank line after the last contract bullet" "" "$(printf '%s\n' "$ctx" | sed -n "$((ln_bullet + 1))p")"
+  assert_eq "$model policy starts the EVAL block on the line after that" "EVAL (mode:" "$(printf '%s\n' "$ctx" | sed -n "$((ln_bullet + 2))p" | cut -c1-11)"
+done
+
+# A cache dir that cannot be made (a path under a plain file): the hook still exits 0, prints the
+# policy as valid JSON and writes nothing to stderr.
+next_cache
+opening=$(ctx_of "$(src_out "$cache" claude-fable-5-2 startup)" | head -n 1)
+assert_contains "fable policy opening read from a usable cache dir" "This session runs on Fable" "$opening"
+: > "$cbase/plainfile"
+for src in startup compact; do
+  out=$(src_out "$cbase/plainfile/cache" claude-fable-5-2 "$src" 2> "$cbase/unusable.err"); rc=$?
+  assert_eq "unusable cache dir with source $src exits 0" "0" "$rc"
+  assert_valid_json "unusable cache dir with source $src emits valid JSON" "$out"
+  assert_eq "unusable cache dir with source $src starts with the policy opening" "$opening" "$(ctx_of "$out" | head -n 1)"
+  assert_eq "unusable cache dir with source $src writes nothing to stderr" "" "$(cat "$cbase/unusable.err")"
+done
+
 rm -rf "$nstub"
 
 # --- product copy: muxer:neon needs its registered agent file and the agy CLI on PATH;
@@ -305,12 +347,10 @@ policy_out() {
   printf '%s' "$input" | MUXER_EVAL="$1" PATH="$WITH" "$ESB"
 }
 policy_ctx() { policy_out "$@" | jq -r '.hookSpecificOutput.additionalContext'; }
-# The EVAL block inside a policy: between the HAND-OFF paragraph that follows the last DELEGATION
-# CONTRACT bullet and COST PREVIEW.
+# The EVAL block inside a policy: between the last DELEGATION CONTRACT bullet and COST PREVIEW.
 eval_block() {
   local nl=$'\n' b
-  b="${1#*do not redo their reading.${nl}${nl}HAND-OFF. }"
-  b="${b#*when the line is crossed.${nl}${nl}}"
+  b="${1#*do not redo their reading.${nl}${nl}}"
   printf '%s' "${b%%${nl}${nl}COST PREVIEW*}"
 }
 
@@ -327,7 +367,7 @@ for model in claude-fable-5-2 claude-opus-4-8; do
       full) first="EVAL (mode: full, source: env). Delegated work is judged" ;;
     esac
     assert_eq "eval $mode on $model puts its block after the contract and before COST PREVIEW" "$first" "${blk:0:${#first}}"
-    assert_contains "eval $mode on $model puts HAND-OFF between the contract and the EVAL block" "do not redo their reading.${nl}${nl}HAND-OFF. When main context passes 200k tokens" "$ctx"
+    assert_contains "eval $mode on $model puts its block one blank line after the contract" "do not redo their reading.${nl}${nl}$first" "$ctx"
   done
 done
 

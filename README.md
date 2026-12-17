@@ -255,11 +255,11 @@ The same script runs as a `SessionStart` hook with the argument `baseline`, snap
 
 The receipt has 2 blind spots. Work run through `muxer:codex` or `muxer:gemini` bills externally and never appears in Claude Code transcripts, so it is absent here; the same applies to the Neon half of `muxer:neon` and of `muxer:neon-consult`, while their Opus checkers are counted. In addition, the un-muxed counterfactual is approximate because a single-model run would not have paid for subagents re-reading context. Every figure is a rough estimate at list prices and does not reflect an invoice.
 
-## Context and hand-off nudges
+## Context nudges
 
-Version 0.12.0 adds 4 nudges and a status line script. Each nudge is a brief note that a hook injects for the model or displays to you once a threshold is crossed. Every script exits quietly on any error, so a broken hook cannot block a session. These hooks were tested on Claude Code 2.1.351 and require the `PostToolBatch` hook event. The environment variables for the nudges and status line are listed under Configuration.
+Each nudge is a brief note that a hook injects for the model or displays to you once a threshold is crossed. Every script exits quietly on any error, so a broken hook cannot block a session. These hooks were tested on Claude Code 2.1.351 and require the `PostToolBatch` hook event. The environment variables for the nudges and status line are listed under Configuration.
 
-To turn all 4 nudges off, set `MUXER_NUDGES=off` or create `~/.cache/muxer/nudges.off`. Creating the file also takes effect in sessions that are already running, which an environment variable cannot do.
+To turn all 3 nudges off, set `MUXER_NUDGES=off` or create `~/.cache/muxer/nudges.off`. Creating the file also takes effect in sessions that are already running, which an environment variable cannot do.
 
 ### Lookup chain nudge
 
@@ -271,7 +271,7 @@ When a subagent finishes, `scripts/nudge-agent-size.sh` runs on the `SubagentSto
 
 ### Resume guard
 
-On the `UserPromptSubmit` event, `scripts/nudge-prompt.sh` checks whether the last model response is at least 60 minutes old and the session holds at least 150,000 tokens. Once both thresholds are met, the prompt cache has expired and the next turn must cache the entire context again. The guard blocks the prompt once and shows the idle time, the context size, the estimated list-price cost of caching it again, and whether a hand-off file exists. Sending the prompt again lets the session continue.
+On the `UserPromptSubmit` event, `scripts/nudge-prompt.sh` checks whether the last model response is at least 60 minutes old and the session holds at least 150,000 tokens. Once both thresholds are met, the prompt cache has expired and the next turn must cache the entire context again. The guard blocks the prompt once and shows the idle time, the context size, and the estimated list-price cost of caching it again. Sending the prompt again lets the session continue.
 
 Blocking applies only to prompts typed in an interactive terminal session. Slash commands, subagent hand-backs, task notifications, empty prompts, headless (`claude -p`) sessions, and sessions with an active scheduled task or loop are never blocked. Those cases get a one-line warning instead, except slash commands, which the guard ignores. The `Stop` hook records the count of active scheduled tasks at the end of each turn; when that count has not been recorded, the guard warns instead of blocking.
 
@@ -279,11 +279,7 @@ The 60-minute default matches the 1-hour prompt cache, which Claude Code request
 
 ### Context in the Stop report
 
-The cost line printed by `scripts/report-cost.sh` now ends with the main session's context size, for example `Main context: 212k.` When the main context first reaches 200,000 tokens, and at every additional 50,000 tokens after that, you see a reminder to have the session write the hand-off file and restart, and the model receives a matching note. After a compact or clear, the reminder can fire again if context grows back to those thresholds.
-
-### Hand-off file
-
-The hand-off file is `~/.claude/evidence/<project>/handoff.md`, where `<project>` is the folder name of the project directory. The session policy instructs the orchestrator to write the current state, decisions made, next steps, open questions, and files in play to that file, and to ask you to restart from it.
+The cost line printed by `scripts/report-cost.sh` ends with the main session's context size, for example `Main context: 212k.`
 
 ### Status line
 
@@ -303,7 +299,7 @@ Adding `"refreshInterval": 30` inside `statusLine` keeps the display current whi
 
 ### State on disk
 
-The nudges store small per-session files in `~/.cache/muxer` (or `$MUXER_CACHE_DIR`), named by session id with the suffixes `.chain`, `.notes`, `.sized`, `.resume`, `.crons`, and `.ctxb`.
+The nudges store small per-session files in `~/.cache/muxer` (or `$MUXER_CACHE_DIR`), named by session id with the suffixes `.chain`, `.notes`, `.sized`, `.resume`, and `.crons`.
 
 ## Installation
 
@@ -340,14 +336,14 @@ npm install -g @google/gemini-cli # then run `gemini` once to sign in
 
 - `MUXER_GUARD=off`: turns off the PreToolUse default-model guard.
 - `MUXER_BUILTIN_AGENT_MODEL=<alias>`: changes the model alias that the guard injects (default `opus`).
-- `MUXER_REPORT=off`: disables the after-task cost line while leaving the context reminder active (see the nudges section).
+- `MUXER_REPORT=off`: disables the after-task cost line.
 - `MUXER_REPORT=always`: prints the cost line after every turn that spent anything.
 - `MUXER_REPORT_MIN_USD=<n>`: sets the savings threshold for the cost line (default `0.25`).
 - `MUXER_EVAL=off|on|full`: forces the eval mode. It outranks the per-session and saved settings.
 - `MUXER_EVAL_HOOKS=block|remind|off`: how the eval hooks act. `block` is the default. `remind` lets a builder brief with no contract through with a reminder and skips the report check. `off` disables both checks.
 - `MUXER_PROMPT_LINT=remind|block|off`: how the prompt lint acts. `remind` is the default. `block` denies a subagent call whose brief has a finding. `off` turns off the brief hook and the session-start line.
 - `MUXER_PROMPT_LINT_RULES=<ids>|all`: the rules the brief hook runs, comma-separated. The default is `booster,verification-ritual,reasoning-scaffold,intermediate-review`.
-- `MUXER_NUDGES=off`: disables all 4 nudges. Creating `~/.cache/muxer/nudges.off` does the same and also takes effect in sessions that are already running.
+- `MUXER_NUDGES=off`: disables all 3 nudges. Creating `~/.cache/muxer/nudges.off` does the same and also takes effect in sessions that are already running.
 - `MUXER_CHAIN=off`: disables the lookup chain nudge.
 - `MUXER_CHAIN_WARN=<n>`: consecutive lookup turns before the nudge fires, and the interval at which it repeats (default `4`).
 - `MUXER_CHAIN_TOOLS=<names>`: tool names that count a turn as a lookup turn (default `Bash|Read|Grep|Glob`).
@@ -360,9 +356,6 @@ npm install -g @google/gemini-cli # then run `gemini` once to sign in
 - `MUXER_RESUME_WARN_TOKENS=<n>`: session context size at which the resume guard triggers (default `150000`).
 - `MUXER_RESUME_ENTRYPOINTS=<values>`: values of `CLAUDE_CODE_ENTRYPOINT` treated as interactive sessions (default `cli`).
 - `MUXER_RESUME_MACHINE_RE=<pattern>`: pattern matching prompts not typed by a person; the guard never blocks a match.
-- `MUXER_CONTEXT=off`: disables the context reminder in the Stop report.
-- `MUXER_CONTEXT_WARN_TOKENS=<n>`: main context size at which the reminder first fires (default `200000`). The hand-off rule in the session policy quotes the same figure.
-- `MUXER_CONTEXT_STEP_TOKENS=<n>`: additional context growth between repeat reminders (default `50000`).
 - `MUXER_STATUS_AMBER_TOKENS=<n>`: context size at which the status line's context segment turns amber (default `200000`).
 - `MUXER_STATUS_RED_TOKENS=<n>`: context size at which the status line's context segment turns red (default `300000`).
 - `NO_COLOR=<any value>`: disables colour in the status line.

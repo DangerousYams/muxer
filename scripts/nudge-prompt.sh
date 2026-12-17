@@ -45,11 +45,11 @@ in=$(jq -n -r '
   input
   | if type != "object" then error("not an object") else . end
   | def s: if type == "string" then gsub("[\r\n]"; " ") else "" end;
-    (.session_id | s), (.transcript_path | s), (.cwd | s),
+    (.session_id | s), (.transcript_path | s),
     (if (.prompt | type) == "string" and (.prompt | test("[^[:space:]]")) then "1" else "0" end),
     (if (.prompt | type) == "string" then .prompt[0:200] else "" end | s)') || exit 0
 [ -n "$in" ] || exit 0
-{ IFS= read -r sid; IFS= read -r tpath; IFS= read -r cwd; IFS= read -r typed; IFS= read -r prompt; } <<< "$in"
+{ IFS= read -r sid; IFS= read -r tpath; IFS= read -r typed; IFS= read -r prompt; } <<< "$in"
 nudge_sid "$sid" >/dev/null || exit 0
 d=$(nudge_dir) || exit 0
 
@@ -112,22 +112,7 @@ if [ "$slash" = 0 ] && ! nudge_off MUXER_RESUME; then
         # Record first: if the record cannot be written, a resent prompt would be
         # blocked again, so only warn.
         if put "$d/$sid.resume" "$epoch"; then
-          reason="muxer: this session holds $k tokens and has been idle $dur, so its cache has expired. Continuing re-caches all of it$about"
-          hpath=$(nudge_handoff_path "$cwd") || hpath=""
-          hshow=$(nudge_handoff_show "$cwd") || hshow=""
-          if [ -n "$hpath" ] && [ -f "$hpath" ]; then
-            age=$(nudge_file_age "$hpath") && age=$(nudge_dur "$age") || age=""
-            if [ -n "$age" ]; then
-              reason="$reason A fresh session started from the hand-off file avoids that: $hshow (written $age ago)."
-            else
-              reason="$reason A fresh session started from the hand-off file avoids that: $hshow."
-            fi
-            reason="$reason /compact still reads the full context once. Resend your prompt to continue anyway."
-          elif [ -n "$hshow" ]; then
-            reason="$reason There is no hand-off file at $hshow, and /compact still reads the full context once. Resend your prompt to continue anyway."
-          else
-            reason="$reason /compact still reads the full context once. Resend your prompt to continue anyway."
-          fi
+          reason="muxer: this session holds $k tokens and has been idle $dur, so its cache has expired. Continuing re-caches all of it$about /compact still reads the full context once. Resend your prompt to continue anyway."
           jq -nc --arg r "$reason" '{decision: "block", reason: $r}'
           exit 0
         fi

@@ -73,7 +73,7 @@ note() { printf '%s\n' "$1" >> "$MUXER_CACHE_DIR/s1.notes"; }
 crons0() { printf '0\n' > "$MUXER_CACHE_DIR/s1.crons"; }
 
 WARN="muxer: resumed after 6h 10m idle with 260k tokens of context. The cache had expired, so this turn re-caches all of it, about \$4.16 at list price on claude-fable-5-2."
-NO_HANDOFF="muxer: this session holds 260k tokens and has been idle 6h 10m, so its cache has expired. Continuing re-caches all of it, about \$4.16 at list price on claude-fable-5-2. There is no hand-off file at ~/.claude/evidence/demo/handoff.md, and /compact still reads the full context once. Resend your prompt to continue anyway."
+BLOCK="muxer: this session holds 260k tokens and has been idle 6h 10m, so its cache has expired. Continuing re-caches all of it, about \$4.16 at list price on claude-fable-5-2. /compact still reads the full context once. Resend your prompt to continue anyway."
 
 echo "hot, interactive, plain prompt"
 fresh
@@ -86,9 +86,7 @@ assert_contains "reason: tokens" "260k" "$(reason)"
 assert_contains "reason: idle" "6h 10m" "$(reason)"
 assert_contains "reason: cost" "\$4.16" "$(reason)"
 assert_contains "reason: model" "claude-fable-5-2" "$(reason)"
-assert_contains "reason: no hand-off sentence" \
-  "There is no hand-off file at ~/.claude/evidence/demo/handoff.md, and /compact still reads the full context once." "$(reason)"
-assert_eq "reason: exact text" "$NO_HANDOFF" "$(reason)"
+assert_eq "reason: exact text" "$BLOCK" "$(reason)"
 assert_not_contains "reason: no em dash" "—" "$(reason)"
 assert_eq "only decision and reason" '["decision","reason"]' "$(printf '%s' "$OUT" | jq -c 'keys')"
 assert_eq "SID.resume holds the row time" "$EPOCH" "$(resume)"
@@ -100,24 +98,31 @@ run "$(ev "and more")"
 assert_eq "third run: still passes" "rc=0 err=" "$RES"
 assert_silent "third run: no output" "$OUT"
 
-echo "hand-off file present"
+echo "a hand-off file changes nothing"
+# The guard no longer looks for a hand-off file: the block output is byte-identical
+# with and without one, and never mentions it.
+fresh
+crons0
+run "$(ev "keep going")"
+plain="$OUT"
+assert_eq "no file: blocked" "block" "$(decision)"
+assert_eq "no file: reason is the base sentence" "$BLOCK" "$(reason)"
 fresh
 crons0
 mkdir -p "$HOME/.claude/evidence/demo"
 : > "$HOME/.claude/evidence/demo/handoff.md"
 touch -d 2026-12-01T04:10:00Z "$HOME/.claude/evidence/demo/handoff.md"
 run "$(ev "keep going")"
-assert_eq "blocked" "block" "$(decision)"
-assert_contains "reason: written ... ago form" \
-  "A fresh session started from the hand-off file avoids that: ~/.claude/evidence/demo/handoff.md (written 2h 0m ago). /compact still reads the full context once. Resend your prompt to continue anyway." \
-  "$(reason)"
-assert_not_contains "reason: no 'There is no hand-off file'" "There is no hand-off file" "$(reason)"
-
-echo "CLAUDE_PROJECT_DIR names the project"
+assert_eq "file present: output byte-identical to no file" "$plain" "$OUT"
 fresh
 crons0
+mkdir -p "$HOME/.claude/evidence/other-proj"
+: > "$HOME/.claude/evidence/other-proj/handoff.md"
 run "$(ev "keep going")" CLAUDE_PROJECT_DIR=/x/other-proj
-assert_contains "hand-off path from CLAUDE_PROJECT_DIR" "~/.claude/evidence/other-proj/handoff.md" "$(reason)"
+assert_eq "CLAUDE_PROJECT_DIR with a file: output byte-identical" "$plain" "$OUT"
+for w in hand-off handoff Hand-off Handoff; do
+  assert_not_contains "reason does not say $w" "$w" "$plain"
+done
 
 echo "notes and chain across a block"
 fresh
@@ -376,7 +381,7 @@ run "$(ev "keep going" "$tmp/unknown.jsonl")"
 assert_eq "blocked" "block" "$(decision)"
 assert_not_contains "reason: no dollar sign" "\$" "$(reason)"
 assert_contains "reason: cost clause dropped, full stop kept" \
-  "so its cache has expired. Continuing re-caches all of it. There is no hand-off file at" "$(reason)"
+  "so its cache has expired. Continuing re-caches all of it. /compact still reads the full context once." "$(reason)"
 assert_not_contains "reason: no 'about'" "about" "$(reason)"
 fresh
 run "$(ev "<task-notification>" "$tmp/unknown.jsonl")"

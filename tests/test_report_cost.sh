@@ -21,11 +21,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/helpers.sh"
 S="$here/../scripts/report-cost.sh"
 
-# The script keeps its state in ${MUXER_CACHE_DIR:-$HOME/.cache/muxer} and names the
-# hand-off file after $CLAUDE_PROJECT_DIR, so a value from the caller's shell must not
-# leak into any case. Cases that need one set it on their own command line.
+# The script keeps its state in ${MUXER_CACHE_DIR:-$HOME/.cache/muxer}, so a value from
+# the caller's shell must not leak into any case. MUXER_CONTEXT* no longer do anything;
+# they are unset so case 23 controls them. Cases that need one set it on their own
+# command line.
 unset MUXER_CACHE_DIR CLAUDE_PROJECT_DIR MUXER_NUDGES MUXER_CONTEXT \
-  MUXER_CONTEXT_WARN_TOKENS MUXER_CONTEXT_STEP_TOKENS
+  MUXER_CONTEXT_WARN_TOKENS MUXER_CONTEXT_STEP_TOKENS MUXER_CONTEXT_MAX_COMPACTS
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -135,7 +136,7 @@ zero s6
 out=$(hookinput s6 "$tmp/big.jsonl" | env -u MUXER_REPORT MUXER_REPORT_MIN_USD=10 HOME="$home" "$S")
 assert_silent "savings below MUXER_REPORT_MIN_USD stay silent" "$out"
 
-# --- 7. MUXER_REPORT=off holds back the cost line (1k context, so no reminder either) ---
+# --- 7. MUXER_REPORT=off holds back the cost line ---
 zero s7
 out=$(hookinput s7 "$tmp/big.jsonl" | env -u MUXER_REPORT_MIN_USD MUXER_REPORT=off HOME="$home" "$S")
 assert_silent "MUXER_REPORT=off silences the report" "$out"
@@ -307,14 +308,12 @@ zero s20b
 out=$(hookinput s20b "$tmp/big.jsonl" | env -u MUXER_REPORT -u MUXER_REPORT_MIN_USD HOME="$home" bash "$NL"; echo "rc=$?")
 assert_eq "report without prices.jq is silent and exits 0" "rc=0" "$out"
 
-# --- context readout and hand-off reminder (nudge-lib.sh) ---
-# Each case gets a fresh MUXER_CACHE_DIR and HOME. Stdin carries cwd /tmp/demo, so the
-# hand-off file shows as ~/.claude/evidence/demo/handoff.md. Defaults: warn at 200,000
-# tokens, then once more every 50,000 (200k-249k is bucket 1, 250k-299k bucket 2).
+# --- context readout and SID.crons (nudge-lib.sh) ---
+# Each case gets a fresh MUXER_CACHE_DIR and HOME. The Stop hook's only output is the
+# cost line, which ends with " Main context: NNNk." when the transcript gives a size.
+# It no longer reminds about context size, so nothing else is printed or queued, and
+# MUXER_CONTEXT* and SID.compacts have no effect.
 FX="$here/fixtures/nudges"
-HO='~/.claude/evidence/demo/handoff.md'
-remind() { printf 'muxer: main context is %s. At the next phase boundary, have the session write %s and restart from it.' "$1" "$HO"; }
-note()   { printf 'muxer: main context is %s. At the next phase boundary write %s and tell the user to restart the session.' "$1" "$HO"; }
 nc=0
 newcase() { nc=$((nc + 1)); C="$tmp/ctx$nc/cache"; H="$tmp/ctx$nc/home"; mkdir -p "$C" "$H"; }
 ctx_in() { # sid transcript jq-filter applied to the Stop input
@@ -329,72 +328,71 @@ nrun() { # sid transcript jq-filter [VAR=value...]; uses C and H from newcase
 }
 sm()   { jq -r '.systemMessage // empty' 2>/dev/null; }
 fval() { if [ -f "$1" ]; then cat "$1"; else printf 'absent'; fi; }
-lines() { if [ -f "$1" ]; then wc -l < "$1" | tr -d ' '; else printf '0'; fi; }
 tx() { # file tokens: append one main-thread fable-5-2 turn whose context is TOKENS
   jq -nc --argjson t "$2" '{type:"assistant",timestamp:"2026-12-01T00:00:00Z",
     message:{id:"c\($t)",model:"claude-fable-5-2",
       usage:{input_tokens:1000,cache_read_input_tokens:($t - 1000),output_tokens:100}}}' >> "$1"
 }
+agent() { # transcript: give it one haiku-4-5 delegation (100k/100k, $0.60)
+  mkdir -p "$(sub_dir "$1")"
+  jq -nc '{type:"assistant",timestamp:"2026-12-01T00:00:01Z",message:{id:"a1",model:"claude-haiku-4-5",
+    usage:{input_tokens:100000,output_tokens:100000}}}' > "$(sub_dir "$1")/agent-001.jsonl"
+}
+zc() { jq -n '{v:2,a:0,c:0,fable:0,opus:0,sonnet:0,haiku:0}' > "$1"; }
 
-# --- 21. a small context gives no reminder and no note ---
-newcase
-out=$(nrun s21 "$FX/main-small.jsonl" .)
-assert_silent "40k context: no reminder" "$out"
-assert_eq "40k context: no note" "absent" "$(fval "$C/s21.notes")"
-case "$(fval "$C/s21.ctxb")" in absent|0) r=ok ;; *) r="$(fval "$C/s21.ctxb")" ;; esac
-assert_eq "40k context: SID.ctxb absent or 0" "ok" "$r"
+# --- 21. across the old reminder thresholds the message is the cost line alone ---
+# One session grows from 199k to 300k. Before each Stop the cost state is zeroed so the
+# cost line shows every time. The message must stay one line ending in the context size,
+# with no note queued and no SID.ctxb written.
+newcase; T="$tmp/ctx$nc/grow.jsonl"; agent "$T"
+for t in 199000 200000 250000 300000; do
+  k="$((t / 1000))k"
+  tx "$T" "$t"; zc "$C/s21.json"
+  out=$(nrun s21 "$T" .)
+  assert_valid_json "$k: one JSON object" "$out"
+  assert_eq "$k: only the systemMessage key" '["systemMessage"]' "$(printf '%s' "$out" | jq -c 'keys')"
+  msg=$(printf '%s' "$out" | sm)
+  assert_eq "$k: systemMessage is a single line" "1" "$(printf '%s\n' "$msg" | wc -l | tr -d ' ')"
+  assert_contains "$k: it is the cost line" "muxer: this stretch cost ~\$" "$msg"
+  assert_eq "$k: it ends with Main context" "Main context: $k." "${msg: -${#k}-15}"
+  assert_eq "$k: no note queued" "absent" "$(fval "$C/s21.notes")"
+  assert_eq "$k: no SID.ctxb" "absent" "$(fval "$C/s21.ctxb")"
+done
 
-# --- 22. one reminder per bucket; a shrink resets quietly ---
-newcase; T="$tmp/ctx$nc/seq.jsonl"
-tx "$T" 212000
-assert_eq "212k: the reminder is the whole systemMessage" "$(remind 212k)" "$(nrun s22 "$T" . | sm)"
-assert_eq "212k: the model note is queued" "$(note 212k)" "$(fval "$C/s22.notes")"
-assert_eq "212k: SID.ctxb holds 1" "1" "$(fval "$C/s22.ctxb")"
-tx "$T" 230000
-assert_silent "230k, same bucket: no reminder" "$(nrun s22 "$T" .)"
-assert_eq "230k, same bucket: no new note" "1" "$(lines "$C/s22.notes")"
-tx "$T" 251000
-assert_eq "251k: reminder for the next bucket" "$(remind 251k)" "$(nrun s22 "$T" . | sm)"
-assert_eq "251k: SID.ctxb holds 2" "2" "$(fval "$C/s22.ctxb")"
-assert_eq "251k: a second note is queued" "2" "$(lines "$C/s22.notes")"
-tx "$T" 90000
-assert_silent "90k after a compact: no reminder" "$(nrun s22 "$T" .)"
-assert_eq "90k after a compact: SID.ctxb holds 0" "0" "$(fval "$C/s22.ctxb")"
-assert_eq "90k after a compact: no new note" "2" "$(lines "$C/s22.notes")"
-tx "$T" 205000
-assert_eq "205k after the shrink: the reminder comes back" "$(remind 205k)" "$(nrun s22 "$T" . | sm)"
-assert_eq "205k after the shrink: SID.ctxb holds 1" "1" "$(fval "$C/s22.ctxb")"
-assert_eq "205k after the shrink: third note queued" "$(note 205k)" "$(tail -n 1 "$C/s22.notes")"
-assert_eq "every note line starts with muxer: and is under 200 chars" "" \
-  "$(awk 'substr($0, 1, 6) != "muxer:" || length($0) >= 200' "$C/s22.notes")"
+# --- 22. with no cost line to show, a large context prints nothing ---
+newcase; T="$tmp/ctx$nc/solo.jsonl"; tx "$T" 250000; zc "$C/s22.json"
+out=$(nrun s22 "$T" .; echo "rc=$?")
+assert_eq "250k, no delegations: no output, exit 0" "rc=0" "$out"
+assert_eq "250k, no delegations: no note, no SID.ctxb" "absent absent" \
+  "$(fval "$C/s22.notes") $(fval "$C/s22.ctxb")"
+newcase; T="$tmp/ctx$nc/off.jsonl"; tx "$T" 250000; agent "$T"; zc "$C/s22b.json"
+out=$(nrun s22b "$T" . MUXER_REPORT=off; echo "rc=$?")
+assert_eq "250k, MUXER_REPORT=off: no output, exit 0" "rc=0" "$out"
+out=$(nrun s22c "$T" . ; echo "rc=$?")
+assert_eq "250k, no baseline yet: no output, exit 0" "rc=0" "$out"
 
-# --- 23. thresholds from the environment ---
-newcase; T="$tmp/ctx$nc/env.jsonl"
-tx "$T" 120000
-assert_eq "WARN=100000 reminds at 120k" "$(remind 120k)" \
-  "$(nrun s23 "$T" . MUXER_CONTEXT_WARN_TOKENS=100000 | sm)"
-assert_eq "WARN=100000: 120k is bucket 1" "1" "$(fval "$C/s23.ctxb")"
-tx "$T" 131000
-assert_eq "STEP=10000 reminds again at 131k" "$(remind 131k)" \
-  "$(nrun s23 "$T" . MUXER_CONTEXT_WARN_TOKENS=100000 MUXER_CONTEXT_STEP_TOKENS=10000 | sm)"
-assert_eq "STEP=10000: 131k is bucket 4" "4" "$(fval "$C/s23.ctxb")"
-newcase; T="$tmp/ctx$nc/env.jsonl"
-tx "$T" 120000
-assert_silent "non-numeric WARN and STEP fall back: 120k is quiet" \
-  "$(nrun s23b "$T" . MUXER_CONTEXT_WARN_TOKENS=abc MUXER_CONTEXT_STEP_TOKENS=-5)"
-tx "$T" 212000
-assert_eq "non-numeric WARN falls back to 200000" "$(remind 212k)" \
-  "$(nrun s23b "$T" . MUXER_CONTEXT_WARN_TOKENS=12e4 MUXER_CONTEXT_STEP_TOKENS=x | sm)"
-assert_eq "non-numeric STEP falls back to 50000" "1" "$(fval "$C/s23b.ctxb")"
-newcase; T="$tmp/ctx$nc/env.jsonl"
-tx "$T" 212000
-assert_eq "STEP=0 still reminds at 212k" "$(remind 212k)" \
-  "$(nrun s23c "$T" . MUXER_CONTEXT_STEP_TOKENS=0 | sm)"
-tx "$T" 251000
-nrun s23c "$T" . MUXER_CONTEXT_STEP_TOKENS=0 >/dev/null
-assert_eq "STEP=0 falls back to 50000: 251k is bucket 2" "2" "$(fval "$C/s23c.ctxb")"
+# --- 23. the old reminder settings and SID.compacts change nothing ---
+# Every run is a fresh case at 250k with the same zeroed cost state, so the outputs
+# must match the default byte for byte.
+c23() { # sid outfile [VAR=value...]: one Stop run at 250k with a cost line due
+  local sid="$1" of="$2"; shift 2
+  newcase; T="$tmp/ctx$nc/c.jsonl"; tx "$T" 250000; agent "$T"; zc "$C/$sid.json"
+  [ "$sid" = s23e ] && printf '5\n' > "$C/$sid.compacts"
+  nrun "$sid" "$T" . "$@" > "$of"
+}
+c23 s23a "$tmp/c23-default"
+assert_contains "default at 250k: the cost line shows" "Main context: 250k." "$(sm < "$tmp/c23-default")"
+c23 s23b "$tmp/c23-b" MUXER_CONTEXT=off
+c23 s23c "$tmp/c23-c" MUXER_CONTEXT_WARN_TOKENS=1
+c23 s23d "$tmp/c23-d" MUXER_CONTEXT_MAX_COMPACTS=0
+c23 s23e "$tmp/c23-e"
+for v in "b:MUXER_CONTEXT=off" "c:MUXER_CONTEXT_WARN_TOKENS=1" "d:MUXER_CONTEXT_MAX_COMPACTS=0" \
+         "e:SID.compacts holding 5"; do
+  assert_eq "${v#*:}: output byte-identical to the default" "same" \
+    "$(cmp -s "$tmp/c23-default" "$tmp/c23-${v%%:*}" && echo same || echo differs)"
+done
 
-# --- 24. cost line and reminder in one run ---
+# --- 24. cost line with the context size ---
 # main fable-5-2: in 1000*8 + read 211,000*0.2 + out 1000*40 = 90,200 -> $0.0902
 # haiku-4-5 100k/100k -> $0.60, at fable-5-2 rates $4.80
 # actual $0.6902, counter $4.8902, saved $4.20, 4.20 / 4.8902 = 85.9% -> 86%
@@ -405,36 +403,29 @@ mkdir -p "$(sub_dir "$BOTH")"
 jq -nc '{type:"assistant",timestamp:"2026-12-01T00:00:01Z",message:{id:"a1",model:"claude-haiku-4-5",
   usage:{input_tokens:100000,output_tokens:100000}}}' > "$(sub_dir "$BOTH")/agent-001.jsonl"
 COST='muxer: this stretch cost ~$0.69 (fable $0.09 + haiku $0.60) vs ~$4.89 all-fable. Saved ~$4.20 (86%).'
-zc() { jq -n '{v:2,a:0,c:0,fable:0,opus:0,sonnet:0,haiku:0}' > "$1"; }
 newcase; zc "$C/s24.json"
 out=$(nrun s24 "$BOTH" .)
-assert_valid_json "cost line plus reminder is one JSON object" "$out"
-assert_eq "cost line first, ending in Main context, then the reminder" \
-  "$COST Main context: 212k.
-$(remind 212k)" "$(printf '%s' "$out" | sm)"
+assert_valid_json "cost line is one JSON object" "$out"
+assert_eq "the cost line ending in Main context is the whole message" \
+  "$COST Main context: 212k." "$(printf '%s' "$out" | sm)"
 assert_eq "the cost report state lives in MUXER_CACHE_DIR" "0.69" \
   "$(jq -r '.a*100|round/100' "$C/s24.json")"
 
-# --- 25. MUXER_REPORT=off drops the cost line but keeps the reminder ---
+# --- 25. MUXER_REPORT=off: silent, but SID.crons is still written ---
 newcase; zc "$C/s25.json"
-assert_eq "MUXER_REPORT=off: reminder only, no cost text" "$(remind 212k)" \
-  "$(nrun s25 "$BOTH" . MUXER_REPORT=off | sm)"
+assert_silent "MUXER_REPORT=off: no output" "$(nrun s25 "$BOTH" '.session_crons=[{},{}]' MUXER_REPORT=off)"
 assert_eq "MUXER_REPORT=off: the cost state is left alone" "0" "$(jq -r '.a' "$C/s25.json")"
+assert_eq "MUXER_REPORT=off: SID.crons is written" "2" "$(fval "$C/s25.crons")"
 
 # --- 26. switches ---
-newcase; zc "$C/s26.json"
-msg=$(nrun s26 "$BOTH" . MUXER_CONTEXT=off | sm)
-assert_eq "MUXER_CONTEXT=off: cost line still carries Main context" "$COST Main context: 212k." "$msg"
-assert_eq "MUXER_CONTEXT=off: no note" "absent" "$(fval "$C/s26.notes")"
-assert_eq "MUXER_CONTEXT=off: no SID.ctxb" "absent" "$(fval "$C/s26.ctxb")"
 newcase; zc "$C/s26b.json"
 msg=$(nrun s26b "$BOTH" '.session_crons=[{}]' MUXER_NUDGES=off | sm)
-assert_not_contains "MUXER_NUDGES=off: no reminder" "phase boundary" "$msg"
+assert_eq "MUXER_NUDGES=off: the cost line alone" "$COST Main context: 212k." "$msg"
 assert_eq "MUXER_NUDGES=off: no note" "absent" "$(fval "$C/s26b.notes")"
 assert_eq "MUXER_NUDGES=off: no SID.crons" "absent" "$(fval "$C/s26b.crons")"
 newcase; zc "$C/s26c.json"; : > "$C/nudges.off"
 msg=$(nrun s26c "$BOTH" '.session_crons=[{}]' | sm)
-assert_not_contains "nudges.off file: no reminder" "phase boundary" "$msg"
+assert_eq "nudges.off file: the cost line alone" "$COST Main context: 212k." "$msg"
 assert_eq "nudges.off file: no note" "absent" "$(fval "$C/s26c.notes")"
 assert_eq "nudges.off file: no SID.crons" "absent" "$(fval "$C/s26c.crons")"
 
@@ -459,16 +450,12 @@ nrun s27b "$FX/main-small.jsonl" 'del(.session_crons)' >/dev/null
 assert_eq "a missing key with no file writes none" "absent" "$(fval "$C/s27b.crons")"
 nrun s27b "$FX/main-small.jsonl" '.session_crons=7' >/dev/null
 assert_eq "a number value with no file writes none" "absent" "$(fval "$C/s27b.crons")"
-newcase; T="$tmp/ctx$nc/seq.jsonl"
-tx "$T" 212000
-assert_eq "a missing key keeps cwd in its field: hand-off path in the reminder" "$(remind 212k)" \
-  "$(nrun s27c "$T" 'del(.session_crons)' | sm)"
 
 # --- 28. baseline mode stays silent and leaves the nudge files alone ---
 newcase
 out=$(ctx_in s28 "$FX/main-big.jsonl" '.session_crons=[{},{}]' \
   | env -u CLAUDE_PROJECT_DIR -u MUXER_REPORT HOME="$H" MUXER_CACHE_DIR="$C" "$S" baseline)
-assert_silent "baseline at 260k: no reminder" "$out"
+assert_silent "baseline at 260k: no output" "$out"
 assert_eq "baseline: no note, no SID.crons, no SID.ctxb" "absent absent absent" \
   "$(fval "$C/s28.notes") $(fval "$C/s28.crons") $(fval "$C/s28.ctxb")"
 assert_jq "baseline writes its state to MUXER_CACHE_DIR too" '.v' "2" "$(cat "$C/s28.json" 2>/dev/null)"
@@ -481,7 +468,7 @@ out=$(ctx_in s29 "$BOTH" '.session_crons=[{}]' \
   | env -u CLAUDE_PROJECT_DIR -u MUXER_REPORT -u MUXER_REPORT_MIN_USD HOME="$H" MUXER_CACHE_DIR="$C" \
     bash "$tmp/nonudge/report-cost.sh"; echo "rc=$?")
 assert_eq "without nudge-lib.sh: exit 0" "rc=0" "$(printf '%s\n' "$out" | tail -n 1)"
-assert_eq "without nudge-lib.sh: the plain cost line, no Main context, no reminder" \
+assert_eq "without nudge-lib.sh: the plain cost line, no Main context" \
   "$COST" "$(printf '%s\n' "$out" | sed '$d' | sm)"
 assert_eq "without nudge-lib.sh: no nudge files anywhere" "" \
   "$(ls "$C" "$H/.cache/muxer" | grep -E '\.(notes|crons|ctxb)$')"
@@ -491,11 +478,10 @@ newcase
 out=$(nrun s30 "$tmp/no-such.jsonl" '.session_crons=[{}]'; echo "rc=$?")
 assert_eq "missing transcript: no output, exit 0" "rc=0" "$out"
 out=$(nrun s30 "$FX/malformed.jsonl" .; echo "rc=$?")
-assert_not_contains "malformed fixture: no reminder" "phase boundary" "$out"
-assert_contains "malformed fixture: exit 0" "rc=0" "$out"
+assert_eq "malformed fixture: no output, exit 0" "rc=0" "$out"
 printf '{"type":"assistant","message":{"usage":{"input_tokens":300000' > "$tmp/cut.jsonl"
 out=$(nrun s30 "$tmp/cut.jsonl" .; echo "rc=$?")
-assert_eq "a cut-off row: no reminder, exit 0" "rc=0" "$out"
+assert_eq "a cut-off row: no output, exit 0" "rc=0" "$out"
 assert_eq "no transcript data: no SID.ctxb, no note" "absent absent" \
   "$(fval "$C/s30.ctxb") $(fval "$C/s30.notes")"
 

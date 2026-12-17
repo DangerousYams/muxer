@@ -202,25 +202,19 @@ fi
 
 command -v jq >/dev/null 2>&1 || exit 0
 input=$(cat 2>/dev/null || true)
-# One jq pass, one field per line: the model, the session id, and the project name for the hand-off
-# path (basename of CLAUDE_PROJECT_DIR when set, else of the input cwd). Newlines inside a field
-# become spaces so the lines stay aligned; invalid input leaves all 3 empty.
+# One jq pass, one field per line: the model and the session id. Newlines inside a field become
+# spaces so the lines stay aligned; invalid input leaves both empty.
 fields=$(printf '%s' "$input" | jq -r '
   (.model // "" | tostring),
-  (.session_id // "" | tostring),
-  ((env.CLAUDE_PROJECT_DIR // "") as $dir
-    | (if $dir != "" then $dir else (.cwd // "" | tostring) end)
-    | sub("/+$"; "") | split("/") | last // "")
+  (.session_id // "" | tostring)
   | gsub("\n"; " ")' 2>/dev/null || true)
-{ IFS= read -r model; IFS= read -r session_id; IFS= read -r project_name; } <<EOF
+{ IFS= read -r model; IFS= read -r session_id; } <<EOF
 $fields
 EOF
 valid_session "$session_id" || session_id=""
-# The leading ~ stays literal: the text names the path, the shell never expands it here.
-handoff_path="~/.claude/evidence/${project_name:-<project>}/handoff.md"
 
-# Sizes named in the policy come from the thresholds the nudge hooks read, written the way
-# nudge_k in nudge-lib.sh writes them (150000 gives 150k). A value that is not a whole number
+# The agent size named in the policy comes from the threshold the agent size nudge reads, written
+# the way nudge_k in nudge-lib.sh writes it (150000 gives 150k). A value that is not a whole number
 # above 0, or has more than 15 digits, falls back to the hook default.
 size_k() { # VALUE DEFAULT
   local n="$2"
@@ -230,17 +224,7 @@ size_k() { # VALUE DEFAULT
   esac
   printf '%sk' $(( (n + 500) / 1000 ))
 }
-context_k=$(size_k "${MUXER_CONTEXT_WARN_TOKENS:-}" 200000)
 agent_k=$(size_k "${MUXER_AGENT_WARN_TOKENS:-}" 150000)
-# The HAND-OFF line promises the context note from report-cost.sh only while that note is on.
-# Its off switches, as nudge_off MUXER_CONTEXT reads them in nudge-lib.sh.
-handoff_note=" A muxer note tells you when the line is crossed."
-nudge_cache="${MUXER_CACHE_DIR:-}"
-[ -n "$nudge_cache" ] || { [ -n "${HOME:-}" ] && nudge_cache="${HOME}/.cache/muxer"; }
-if [ "${MUXER_NUDGES:-}" = "off" ] || [ "${MUXER_CONTEXT:-}" = "off" ] \
-  || { [ -n "$nudge_cache" ] && [ -e "$nudge_cache/nudges.off" ]; }; then
-  handoff_note=""
-fi
 
 resolve_eval_mode "$session_id"
 eval_text=$(fill_eval_text "$eval_mode" "$eval_source" "$session_id")
@@ -302,9 +286,7 @@ DELEGATION CONTRACT (violating this is how delegation fails):
 '"${verify_bullets}"'
 - Batch independent delegations, and independent tool calls, in a single message. Status logging (task lists, progress notes) rides in the same message as the next action, never in a turn of its own. Subagent reports are your source of truth - do not redo their reading.
 
-HAND-OFF. When main context passes '"${context_k}"' tokens, stop at the next phase boundary, write '"${handoff_path}"' (state, decisions made, next steps, open questions, files in play) and ask the user to restart the session from it.'"${handoff_note}
-
-${eval_text}"'
+'"${eval_text}"'
 
 COST PREVIEW: before kicking off any sizable multiplexed task (roughly 3+ delegations, or one delegation you expect to chew through a large volume of files/tokens), give the user ONE line estimating the cost: which tiers will do what, a rough $ range at list prices, and how much of it is Fable. These are list prices: make no claim about how a subscription plan counts any model. Label it an estimate - token counts are guesses until the work runs. Skip the preview for small tasks. After the work, muxer prints an actual-cost line automatically (Stop hook) whenever accumulated savings cross a threshold; never hand-compute your own after-report, and treat the automatic line as the source of truth.'
 

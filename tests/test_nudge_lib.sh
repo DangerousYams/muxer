@@ -215,26 +215,6 @@ assert_jq "text kept with quotes and newline" '.hookSpecificOutput.additionalCon
 assert_eq "empty text prints nothing" "rc=0 out= err=" "$(probe nudge_emit Stop '')"
 assert_eq "missing text prints nothing" "rc=0 out= err=" "$(probe nudge_emit Stop)"
 
-echo "nudge_handoff_path / nudge_handoff_show"
-assert_eq "path from cwd" "$HOME/.claude/evidence/webapp/handoff.md" \
-  "$(nudge_handoff_path /work/webapp)"
-assert_eq "trailing slash on cwd" "$HOME/.claude/evidence/webapp/handoff.md" \
-  "$(nudge_handoff_path /work/webapp/)"
-assert_eq "CLAUDE_PROJECT_DIR wins" "$HOME/.claude/evidence/game/handoff.md" \
-  "$(CLAUDE_PROJECT_DIR=/work/game nudge_handoff_path /work/game/src)"
-assert_eq "show uses ~" "~/.claude/evidence/webapp/handoff.md" "$(nudge_handoff_show /work/webapp)"
-assert_eq "no cwd and no project dir" "rc=1 out= err=" "$(probe nudge_handoff_path '')"
-assert_eq "root has no project name" "rc=1 out= err=" "$(probe nudge_handoff_path /)"
-assert_eq "show with no cwd" "rc=1 out= err=" "$(probe nudge_handoff_show)"
-
-echo "nudge_file_age"
-: > "$tmp/aged"
-mt=$(date -r "$tmp/aged" +%s)
-assert_eq "age against MUXER_NOW" "rc=0 out=125 err=" "$(MUXER_NOW=$((mt + 125)) probe nudge_file_age "$tmp/aged")"
-assert_eq "future mtime counts as 0" "0" "$(MUXER_NOW=$((mt - 50)) nudge_file_age "$tmp/aged")"
-assert_eq "missing file" "rc=1 out= err=" "$(probe nudge_file_age "$tmp/nope")"
-assert_eq "no argument" "rc=1 out= err=" "$(probe nudge_file_age)"
-
 echo "nudge_recache_usd"
 assert_eq "fable-5-2 260k at the 1h write rate" "4.16" "$(nudge_recache_usd claude-fable-5-2 260000)"
 assert_eq "opus-5-5 364k" "2.91" "$(nudge_recache_usd claude-opus-5-5 364000)"
@@ -244,6 +224,14 @@ assert_eq "unknown model" "rc=1 out= err=" "$(probe nudge_recache_usd gpt-5 2600
 assert_eq "bad token count" "rc=1 out= err=" "$(probe nudge_recache_usd claude-fable-5-2 lots)"
 assert_eq "works from another directory" "4.16" \
   "$(cd "$tmp" && bash -c ". '$L'; nudge_recache_usd claude-fable-5-2 260000")"
+
+echo "removed hand-off and compaction helpers"
+# The Stop hook and resume guard no longer name a hand-off file or count compactions,
+# so the lib must not define the helpers they used.
+for fn in nudge_handoff_path nudge_handoff_show nudge_compacts nudge_file_age _nudge_project; do
+  assert_eq "$fn is not defined after sourcing" "undefined" \
+    "$(bash -c ". '$L'; declare -F $fn >/dev/null && echo defined || echo undefined")"
+done
 
 echo "no jq on PATH"
 nojq() { env PATH="$tmp/emptybin" /bin/bash -c ". '$L'; $1" 2>&1; }

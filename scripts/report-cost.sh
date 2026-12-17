@@ -1,32 +1,25 @@
 #!/bin/bash
 # muxer cost hook. Two modes:
-#   report-cost.sh            (Stop)         print spend vs un-muxed cost since the last report,
-#                                            the main context size, and a hand-off reminder
+#   report-cost.sh            (Stop)         print spend vs un-muxed cost since the last report
+#                                            and the main context size
 #   report-cost.sh baseline   (SessionStart) record current totals silently so the first
 #                                            report covers this session's new work only,
 #                                            never the transcript's whole history
-# Report mode also does three things through nudge-lib.sh (skipped when that file is
-# missing, in which case the cost line is the only output, as before):
+# Report mode also does two things through nudge-lib.sh (skipped when that file is
+# missing, in which case the cost line has no context size and SID.crons is not written):
 #   - appends " Main context: 212k." to the cost line, read from the main transcript's tail;
 #   - writes the number of scheduled tasks and loops (stdin's session_crons) to
-#     <dir>/SID.crons, for the other nudges. Claude Code sends session_crons only when
+#     <dir>/SID.crons, for the resume guard. Claude Code sends session_crons only when
 #     its task registry is reachable, so when the key is absent or not an array the
-#     file is left as it is;
-#   - once per bucket of context size, adds a hand-off reminder to the message and queues
-#     a matching note for the model. Buckets: 0 below WARN, then 1 + (tokens - WARN) / STEP.
-#     The last bucket is kept in <dir>/SID.ctxb; a smaller one (after a compact or clear)
-#     is stored silently, so the reminder comes back once the context grows again.
-# Output is one {"systemMessage": ...}: the cost line, a newline, then the reminder, or
-# whichever of the two is present. <dir> is ${MUXER_CACHE_DIR:-$HOME/.cache/muxer} and
-# also holds the cost state SID.json.
+#     file is left as it is.
+# Output is one {"systemMessage": ...} holding the cost line, or nothing when there is no
+# cost line to show. <dir> is ${MUXER_CACHE_DIR:-$HOME/.cache/muxer} and also holds the
+# cost state SID.json.
 # Environment:
-#   MUXER_REPORT=off|always        off: no cost line (the context features still run);
+#   MUXER_REPORT=off|always        off: no cost line (SID.crons is still written);
 #                                  always: speak even when savings are tiny
 #   MUXER_REPORT_MIN_USD           savings needed before the cost line shows (0.25)
-#   MUXER_CONTEXT=off              no hand-off reminder
-#   MUXER_CONTEXT_WARN_TOKENS      first reminder at this context size (200000)
-#   MUXER_CONTEXT_STEP_TOKENS      one more reminder every STEP tokens above it (50000)
-#   MUXER_NUDGES=off, <dir>/nudges.off   master switch: no reminder and no SID.crons
+#   MUXER_NUDGES=off, <dir>/nudges.off   no SID.crons
 # Fail-open: on any problem, exit 0 silently.
 set -u
 
@@ -42,12 +35,12 @@ report_on=1
 [ -f "$dir/prices.jq" ] || report_on=0
 [ "$mode" = "baseline" ] && [ "$report_on" = "0" ] && exit 0
 
-# The context features need nudge-lib.sh next to this script. Baseline mode uses only
-# its nudge_dir, so both modes keep the cost state in the same place.
+# The context size and SID.crons need nudge-lib.sh next to this script. Baseline mode
+# uses only its nudge_dir, so both modes keep the cost state in the same place.
 nudges=0
 if [ -f "$dir/nudge-lib.sh" ] && . "$dir/nudge-lib.sh" >/dev/null 2>&1; then
   nudges=1
-  for fn in nudge_dir nudge_off nudge_sid nudge_k nudge_ctx nudge_note_add nudge_handoff_show; do
+  for fn in nudge_dir nudge_off nudge_sid nudge_k nudge_ctx; do
     command -v "$fn" >/dev/null 2>&1 || nudges=0
   done
 fi
@@ -240,7 +233,6 @@ write_int() {
   mkdir -p "$state_dir" 2>/dev/null && printf '%s\n' "$2" > "$1" 2>/dev/null
 }
 
-ctx_msg=""
 tokens=""
 if [ "$nudges" = "1" ]; then
   ctx=$(nudge_ctx "$transcript" 2>/dev/null) || ctx=""
@@ -255,50 +247,18 @@ if [ -n "$tokens" ]; then
 
   sid=$(nudge_sid "$session_id" 2>/dev/null) || sid=""
   if [ -n "$sid" ] && [ -n "$k" ]; then
-    # One jq call for both fields; tabs and newlines in cwd become spaces so the line
-    # splits cleanly.
-    IFS=$'\t' read -r crons cwd <<EOF
-$(printf '%s' "$input" | jq -r '[(.session_crons | if type == "array" then length else "-" end),
-    (.cwd // "" | tostring | gsub("[\t\n\r]"; " "))] | @tsv' 2>/dev/null)
-EOF
-    # crons is "-" when session_crons is absent or not an array (a placeholder, since an
-    # empty field would let read shift cwd into crons). The count is then unknown, so
+    # Empty when session_crons is absent or not an array. The count is then unknown, so
     # int_or gives "" and SID.crons keeps whatever it held.
+    crons=$(printf '%s' "$input" \
+      | jq -r '.session_crons | if type == "array" then length else empty end' 2>/dev/null)
     int_or "${crons:-}" "" 0; crons="$int_val"
 
     if [ -n "$crons" ] && ! nudge_off "" 2>/dev/null; then
       write_int "$state_dir/$sid.crons" "$crons"
     fi
-
-    if ! nudge_off MUXER_CONTEXT 2>/dev/null; then
-      int_or "${MUXER_CONTEXT_WARN_TOKENS:-}" 200000 0; warn="$int_val"
-      int_or "${MUXER_CONTEXT_STEP_TOKENS:-}" 50000 1; step="$int_val"
-      tok=$((10#$tokens))
-      if [ "$tok" -lt "$warn" ]; then
-        bucket=0
-      else
-        bucket=$((1 + (tok - warn) / step))
-      fi
-      bfile="$state_dir/$sid.ctxb"
-      last=""
-      [ -f "$bfile" ] && read -r last < "$bfile" 2>/dev/null
-      int_or "$last" 0 0; last="$int_val"
-      # Remind only when the new bucket is stored, so a write failure cannot repeat
-      # the reminder on every turn.
-      if [ "$bucket" -ne "$last" ] && write_int "$bfile" "$bucket" \
-         && [ "$bucket" -gt "$last" ]; then
-        ho=$(nudge_handoff_show "${cwd:-}" 2>/dev/null) || ho=""
-        [ -n "$ho" ] || ho="a hand-off file under ~/.claude/evidence"
-        ctx_msg="muxer: main context is ${k}. At the next phase boundary, have the session write ${ho} and restart from it."
-        nudge_note_add "$sid" "muxer: main context is ${k}. At the next phase boundary write ${ho} and tell the user to restart the session." 2>/dev/null
-      fi
-    fi
   fi
 fi
 
-out="$cost_msg"
-[ -n "$ctx_msg" ] && out="${out:+$out
-}$ctx_msg"
-[ -n "$out" ] || exit 0
-jq -n --arg m "$out" '{systemMessage:$m}'
+[ -n "$cost_msg" ] || exit 0
+jq -n --arg m "$cost_msg" '{systemMessage:$m}'
 exit 0

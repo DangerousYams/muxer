@@ -14,9 +14,6 @@
 #   nudge_note_add SESSION TEXT     queue one line for the session
 #   nudge_note_drain SESSION        print and empty the queue (at most 5 lines)
 #   nudge_emit EVENT TEXT           hookSpecificOutput JSON with additionalContext
-#   nudge_handoff_path CWD          $HOME/.claude/evidence/PROJECT/handoff.md
-#   nudge_handoff_show CWD          the same with $HOME shown as ~
-#   nudge_file_age PATH             seconds since PATH was last modified
 #   nudge_recache_usd MODEL TOKENS  USD to write TOKENS to the 1h cache again
 # Context size = input_tokens + cache_read_input_tokens + cache_creation_input_tokens.
 
@@ -146,40 +143,6 @@ nudge_emit() { # EVENT TEXT
   command -v jq >/dev/null 2>&1 || return 1
   jq -nc --arg e "${1:-}" --arg t "$2" \
     '{hookSpecificOutput: {hookEventName: $e, additionalContext: $t}}' 2>/dev/null
-}
-
-_nudge_project() { # CWD
-  local p="${CLAUDE_PROJECT_DIR:-}"
-  [ -n "$p" ] || p="${1:-}"
-  while [ "${p%/}" != "$p" ]; do p="${p%/}"; done
-  p="${p##*/}"
-  case "$p" in ''|.|..) return 1 ;; esac
-  printf '%s\n' "$p"
-}
-
-nudge_handoff_path() { # CWD
-  local p
-  [ -n "${HOME:-}" ] || return 1
-  p=$(_nudge_project "${1:-}") || return 1
-  printf '%s/.claude/evidence/%s/handoff.md\n' "$HOME" "$p"
-}
-
-nudge_handoff_show() { # CWD
-  local p
-  p=$(_nudge_project "${1:-}") || return 1
-  printf '~/.claude/evidence/%s/handoff.md\n' "$p"
-}
-
-nudge_file_age() { # PATH
-  local f="${1:-}" mt now
-  [ -n "$f" ] && [ -e "$f" ] || return 1
-  # GNU stat first: on Linux "stat -f" means file-system status, not a format.
-  mt=$(stat -c %Y "$f" 2>/dev/null) || mt=""
-  _nudge_uint "$mt" || mt=$(stat -f %m "$f" 2>/dev/null) || mt=""
-  _nudge_uint "$mt" || return 1
-  now=$(nudge_now)
-  _nudge_uint "$now" || return 1
-  if [ "$now" -gt "$mt" ]; then printf '%s\n' "$((now - mt))"; else printf '0\n'; fi
 }
 
 nudge_recache_usd() { # MODEL TOKENS
