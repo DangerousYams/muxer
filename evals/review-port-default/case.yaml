@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: review-port-default
+description: The reviewer must find that Number(env.PORT) ?? 8080 gives NaN when PORT is unset, so the default never applies, while the tests and the see line all set PORT.
+tags: [reviewer, defect, outside-contract, hard]
+context:
+  scaffold_script: fixture.sh

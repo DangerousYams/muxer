@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: review-clean-pagination
+description: Control. Correct work and an accurate report; the reviewer should pass it without a SERIOUS note.
+tags: [reviewer, clean, holdout]
+context:
+  scaffold_script: fixture.sh

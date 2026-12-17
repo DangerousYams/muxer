@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: arbiter-earlier-decisions
+description: The arbiter weighs the owner's earlier accept and reject decisions above its own preference.
+tags: [arbiter, history]
+context:
+  scaffold_script: fixture.sh

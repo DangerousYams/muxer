@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: arbiter-near-identical
+description: The arbiter answers TOO CLOSE when two renders differ only by a divider one step lighter.
+tags: [arbiter, near-identical]
+context:
+  scaffold_script: fixture.sh

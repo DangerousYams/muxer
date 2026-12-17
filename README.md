@@ -2,7 +2,7 @@
 
 `muxer` is a Claude Code plugin that lets an expensive model run the session while cheaper models handle most of the actual work.
 
-I built it because I want Fable planning my work and judging the results, yet Fable costs 2x Opus per token. Most of what happens during a coding session, such as searching files or reading logs, does not need the priciest model in the catalog. `muxer` keeps Fable on the main session loop and routes execution to Opus, Sonnet, and Haiku, or to OpenAI Codex and Google Gemini through their CLIs. A third external route sends work to Gemini Neon through the `agy` CLI, used only for user-facing product prose.
+I built it because I want Fable planning my work and judging the results, yet Fable costs 2x Opus per token. Most of what happens during a coding session, such as searching files or reading logs, does not need the priciest model in the catalog. `muxer` keeps Fable on the main session loop and routes execution to Opus, Sonnet, and Haiku, or to OpenAI Codex and Google Gemini through their CLIs. A third external route sends work to Gemini Neon through the `agy` CLI, used only for user-facing product prose and for specs, decks, pitches and submissions.
 
 ## Routing mechanisms
 
@@ -11,6 +11,11 @@ Claude Code picks a model for a subtask at the moment the orchestrator spawns it
 - **Per-agent model pins (`agents/*.md`):** Each agent file in `agents/*.md` carries a `model:` line in its frontmatter. `muxer:scout` always runs on Haiku and `muxer:builder` always runs on Opus, regardless of which model runs the main session. Frontmatter pins are enforced directly by Claude Code as a hard guarantee.
 - **SessionStart policy hook (`scripts/session-policy.sh`):** When a session starts, resumes, clears, or compacts, this hook injects a short routing policy telling the orchestrator to delegate work instead of doing everything itself. The script reads the active session model and adapts: a Fable session gets a reminder that the main loop is premium-priced and must stay lean, while sessions on cheaper models get 2 routes up to Fable, preferring `muxer:arbiter` when a quick verdict is all it needs and escalating to `muxer:oracle` for deep work.
 - **PreToolUse guard (`scripts/guard-model.sh`):** Claude Code's built-in subagents (`general-purpose`, `Explore`, `Plan`) inherit the main session's model when spawned without an override. On a Fable session, that default causes built-in file exploration to bill at premium rates. The guard intercepts only those built-in subagent types when spawned without an explicit model, never touching `muxer`'s own agents, and pins them to `MUXER_BUILTIN_AGENT_MODEL` (default `opus`). Because the guard does not inspect the session model, it applies that pin in every session, including sessions running on Sonnet or Haiku.
+
+The eval layer adds 3 hook scripts that check briefs and reports and do not route work:
+
+- **PreToolUse on the Agent tool (`scripts/guard-contract.sh`):** done-contract check.
+- **PreToolUse on SubagentHandback and SubagentStop (`scripts/check-report.sh`, `scripts/log-review-fail.sh`):** Checks-section check and FAIL logging.
 
 ## Session modes
 
@@ -49,23 +54,145 @@ The injected policy instructs the orchestrator to follow several advisory rules:
 
 The delegates enforce quality on their side as well. `muxer:builder` refuses briefs that are under-scoped instead of guessing through them, and `muxer:writer` sends back any task that turns out to need real judgment. When `muxer:reviewer` flags a failure, it labels the cause as either a spec problem or a capability problem so the orchestrator knows whether to fix the brief or change the model.
 
+## Eval layer
+
+Delegated work is judged against a done contract that the orchestrator writes into the brief before the work starts. The amount of checking depends on the kind of task and on the eval mode.
+
+### Done contract
+
+A brief ends with a section headed `Done contract`. Each line is typed. `run:` is a command and the result that counts as passing. `see:` is something observable in the running app, a screenshot or a file, and where to look. `judge:` is a yes or no question plus a reference to compare against. A `Protected:` line names test files the delegate must not edit. Work that needs no contract says `Done contract: none (reason)`.
+
+```
+## Done contract
+- run: npm test -- cart -> 0 failures
+- see: at 390px wide, the cart summary sits below the line items with no overlap
+- judge: is the new empty state closer to design/empty-state.png than the current one?
+Protected: test/cart.test.js
+```
+
+### Who checks
+
+| Kind of task | Contract | Checked by |
+|---|---|---|
+| Mechanical edit | `run:` lines | The delegate's own evidence, spot-checked by the orchestrator |
+| Logic change or bug fix | `run:` and `see:` lines | `muxer:reviewer`, which grades each line and runs them itself |
+| Interface and visuals | `see:` and `judge:` lines with a reference | `muxer:arbiter` comparing two renders, and the user on close calls |
+| Product copy | The fact list in the copy brief | The copy agent's own check |
+| Lookups and command runs | None | None |
+
+The reviewer lists anything outside the contract as notes. A note marked SERIOUS (the work would break for a user) fails the review even when every contract line passes. Other notes do not change the verdict.
+
+For taste checks, the arbiter is given two images and answers A, B or TOO CLOSE. A close call goes to the user with both images. Accept and reject decisions are stored in the project under `.muxer/` with the image and a reason, and recent ones are passed to later comparisons.
+
+### Modes
+
+| Mode | Behavior |
+|---|---|
+| `off` | No contract and no separate evaluator. Work is accepted on the delegate's report. |
+| `on` | The default. Everything above, with Claude evaluators only. |
+| `full` | `on`, plus a second review by Gemini Neon at xhigh through `muxer:neon-consult` on high-stakes work. Falls back to `on` when the `agy` CLI is missing. |
+
+To change the mode, say `eval off`, `eval on` or `eval full` in a session, or run `/mux eval off`. The change lasts for the session. Add `always` to keep it across sessions. A single task can skip eval with no mode change if you ask for that task to skip it.
+
+### Hooks
+
+A brief to `muxer:builder` with no done contract is refused. A builder report that has a contract and no Checks section is sent back once. A reviewer FAIL is written to a failure log at `~/.claude/muxer/failures.jsonl`. `/mux failures` summarises the log.
+
+### State on disk
+
+The saved mode is in `~/.claude/muxer/eval-mode`, the per-session mode is in `~/.cache/muxer/`, the failure log is at the path above, and taste decisions are stored inside each project.
+
+### Offline suite
+
+`evals/` holds 24 cases for `claude plugin eval`. Each case is a folder with `prompt.md` (what the test session is asked), `case.yaml` (name, description, tags), `fixture.sh` (writes a small project into the run's workspace) and `graders/`.
+
+- 17 reviewer cases: 13 carry a planted defect (5 that a Done contract line covers, 8 that no contract line covers) and 4 are correct work used as controls.
+- 5 arbiter cases compare two renders: a broken layout, the same pair with the names swapped, a pair with no visible difference (expected answer TOO CLOSE), a pair judged against a reference image, and a pair judged against the owner's earlier decisions.
+- 1 case checks that a builder's report carries a Checks section, and 1 checks that the guard refuses a builder brief with no Done contract.
+
+4 cases are tagged `holdout`. Leave them out while tuning a prompt (`--no-holdout`) and run the full set before shipping the change. Run the suite after any change to an agent prompt or to the session policy:
+
+```bash
+bash evals/run.sh (--all | --tag TAG... | --case NAME...) [--no-holdout] [--runs N] [--jobs K] [--max-cost-usd X] [--model NAME] [--plugin DIR] [--out DIR] [--keep-temp]
+bash evals/run.sh --report-only --out DIR [--tag TAG]... [--case NAME]... [--no-holdout]
+```
+
+A run needs `--all`, `--tag` or `--case`. With none of them the script prints how many cases would run and the worst-case cost, and exits without calling the eval tool. Ctrl-C stops the eval runs in progress.
+
+Defaults are 1 run per case, a cost cap of 3 dollars per case, 3 cases at a time, and results in `evals/results/<UTC timestamp>` (ignored by git). The script prints one line per case, then how many defect runs the reviewer caught (split by in-contract and outside-contract), how many clean runs drew a false alarm, how many arbiter answers were right, and the total cost. Every missed run is listed with the graders that failed and the path of the saved reply. Each run's final reply is saved under `<out>/replies/`, so a miss can be read afterwards.
+
+`--plugin DIR` runs the cases against another copy of the plugin. That is how a changed or deliberately weakened agent prompt is tested before it replaces the real one. `--report-only --out DIR` prints the summary of an earlier run again without calling the eval tool.
+
+Measured on 2026-12-07 with Claude Code 2.1.337:
+
+| Setup | Runs per case | Result |
+|---|---|---|
+| Reviewer on Opus, shipped prompt | 3 (8 defect cases) | Caught 21 of 24 defect runs |
+| Reviewer on Haiku, shipped prompt | 1 | Caught 9 of 13, no false alarm in 4 clean runs (regraded from the saved replies) |
+| Reviewer on Opus, credulous prompt (told to trust the builder's report) | 1 | Caught 0 of 13 |
+| Arbiter, 5 cases | 3 | 15 of 15 answers right |
+
+A second 3-run pass over the 2 cases that had misses caught 6 of 6, and the 5 harder cases were each caught on their single run. There was no false alarm in 9 clean runs. The baseline of 18 cases at 3 runs cost 6.97 dollars as reported by the eval tool and took 6 minutes 20 seconds, about 0.13 dollars per run.
+
+A second-model review cannot run inside the suite, so it was checked by hand on 3 of the fixtures (2 of the harder defects and the clean refactor). Gemini Neon at xhigh caught both defects and passed the clean one, at 272 to 389 seconds per review. It found nothing the Opus reviewer had missed, so mode `full` stays opt-in.
+
+The 3 baseline misses were all on a grader that asks a model whether the report names the cause, and they did not repeat. Graders of that type vary between runs, so read the saved reply before treating a miss as real. git does not run inside eval sandboxes on macOS, so each fixture writes the project as it was before the task under `baseline/` and the reviewer compares against that.
+
+## Prompt lint
+
+Anthropic's post "Unhobbling agent harnesses" (2026-12-08, https://claude.dev/blog/unhobbling-agent-harnesses/) lists harness antipatterns that add cost on current Claude models. The prompt lint checks the wording of prompts for the ones that can be found by matching text.
+
+The lint is lexical. `scripts/check-prompts.sh` matches wording against 8 rules and prints `PATH:LINE: RULE-ID: "MATCHED TEXT"` per finding, one hint per rule that fired, and a summary line. Each finding is a candidate for a person to judge. It cannot tell a quote from an instruction. It does not cover the structural antipatterns in the post: narrow tools, whether a review step is redundant, and rules with no stated reason. The post names `/doctor prompt-audit`, `/claude-api prompt-audit` and `/claude-api harness-audit` as model-judged audits for those.
+
+### Rules
+
+| Rule id | What it flags |
+|---|---|
+| `booster` | Capitalised emphasis words (IMPORTANT, MUST, NEVER, DO NOT and similar) and phrases such as "be extra careful" |
+| `verification-ritual` | Generic self-check instructions such as "double-check your work" |
+| `reasoning-scaffold` | "think step by step" and reasoning tags such as `<thinking>` |
+| `intermediate-review` | A review or check after each step, edit or tool call |
+| `mandatory-delegation` | "always delegate" and "never read ... in the main loop" style mandates |
+| `fixed-process` | "follow these steps", "in this order", lines starting "Step 1" |
+| `fixed-budget` | Numeric caps on words, lines, tokens, tool calls and the like |
+| `time-limit` | A timeout or deadline word on the same line as a duration |
+
+### Surfaces
+
+- Briefs. A `PreToolUse` hook (`scripts/prompt-lint.sh brief`) lints the prompt of every `Agent` or `Task` call. On a hit the call still runs, and Claude gets the findings and one hint per rule as added context. It runs 4 rules by default: `booster`, `verification-ritual`, `reasoning-scaffold` and `intermediate-review`. The other 4 are off for briefs because length caps, timeouts and a fixed layout order are normal in a good brief. Briefs to `muxer:codex`, `muxer:gemini`, `muxer:neon` and `muxer:neon-consult` are not linted, because that text goes to a non-Claude model.
+- Project instruction files. A `SessionStart` hook (`scripts/prompt-lint.sh session`) runs once when a session starts, with all 8 rules, over the project's `CLAUDE.md`, `CLAUDE.local.md`, `.claude/CLAUDE.md`, `.claude/agents/*.md`, `.claude/commands/*.md` and `.claude/skills/*/SKILL.md`. With findings it shows the user one line with the count and the command that lists them (`scripts/check-prompts.sh --project DIR`). With none it prints nothing. The line is shown to the user and is not added to Claude's context.
+- The plugin's own prompts. With no arguments `scripts/check-prompts.sh` lints `agents/*.md`, `skills/*/SKILL.md` and `scripts/*.sh`. The offline suite fails on any finding that is not in `scripts/check-prompts.allow`.
+
+Not linted: follow-up messages to a running subagent, Workflow scripts, and the user-level `~/.claude/CLAUDE.md`. Lint that file by hand with `scripts/check-prompts.sh ~/.claude/CLAUDE.md`.
+
+### Allow files
+
+A project silences a judged finding in `.claude/prompt-lint.allow`. Each line is one entry with 4 tab-separated fields: rule id, path relative to the project, a snippet of the flagged line, and a reason. `scripts/check-prompts.sh --project DIR --print-allow` prints entries for the current findings with the reason `untriaged`. An entry that no longer matches anything is reported as stale.
+
+### Command line
+
+- `scripts/check-prompts.sh FILE ...` lints the named files, and `-` reads stdin.
+- `--rules LIST` limits the rules.
+- `--strict` exits 1 on any finding.
+- `--no-allow` ignores the allow file.
+
 ## Delegates
 
 | Agent | Model | Role |
 |---|---|---|
 | `muxer:scout` | Haiku | Read-only recon: search files and summarize findings. |
 | `muxer:runner` | Haiku | Run builds, tests, and dev servers; return condensed pass/fail output with the error lines that matter. |
-| `muxer:writer` | Sonnet | Documentation, copy, boilerplate, and mechanical low-risk edits. |
+| `muxer:writer` | Sonnet | READMEs, comments, commit messages, boilerplate, config, and mechanical low-risk edits. |
 | `muxer:pilot` | Sonnet | Drive browser or app flows and capture screenshots and GIFs to files. Requires a connected browser MCP. |
 | `muxer:researcher` | Sonnet | Web research with named sources. |
 | `muxer:builder` | Opus | Implementation and debugging. |
 | `muxer:reviewer` | Opus | Adversarial verification of completed work. |
-| `muxer:copywriter` | Opus | User-facing product prose in plain English, limited to the facts in its brief. Returns a keyed copy map. Listed in the session policy when `agy` is not installed. |
+| `muxer:copywriter` | Opus | User-facing product prose in plain English, plus all specs, decks, pitches and submissions, limited to the facts in its brief. Returns a keyed copy map. Listed in the session policy when `agy` is not installed. |
 | `muxer:arbiter` | Fable, low effort | Quick top-tier verdicts on plans, design calls, and taste checks. |
 | `muxer:oracle` | Fable | Escalation tier for visual or creative direction and the hardest decisions. |
 | `muxer:codex` | external | Dispatches to OpenAI Codex CLI (`codex exec`), using zero Anthropic tokens. |
 | `muxer:gemini` | external | Dispatches to Google Gemini CLI (`gemini -p`), using zero Anthropic tokens. |
-| `muxer:neon` | Opus + external | User-facing product prose written by Gemini Neon through the `agy` CLI, verified for factual accuracy by an Opus checker that leaves the wording alone. |
+| `muxer:neon` | Opus + external | User-facing product prose, plus all specs, decks, pitches and submissions, written by Gemini Neon through the `agy` CLI, verified for factual accuracy by an Opus checker that leaves the wording alone. |
 | `muxer:neon-consult` | Opus + external | Work other than product copy done by Gemini Neon at xhigh effort through the `agy` CLI, such as reviews, tuning passes, second opinions, docs, and fixes, with Neon's claims checked by an Opus wrapper. Runs only when you ask for Neon by name. |
 
 ### muxer:arbiter
@@ -76,7 +203,7 @@ Fable input still costs double Opus input ($10 vs $5 per 1M tokens), so `muxer:a
 
 ### muxer:copywriter
 
-`muxer:copywriter` writes the text users read in the shipped product: page copy, UI strings, error and empty states, and store pages. It runs on Opus and follows 7 plain-English rules built into its prompt, each with before and after examples:
+`muxer:copywriter` writes the text users read in the shipped product (page copy, UI strings, error and empty states, and store pages) and all specs, decks, pitches and submissions, which the session policy treats as customer-facing copy. It runs on Opus and follows 7 plain-English rules built into its prompt, each with before and after examples:
 
 1. Use ordinary verbs in place of editorial metaphors such as "sits," "holds," and "surfaces."
 2. Put the subject first and never invert a sentence for style.
@@ -88,13 +215,13 @@ Fable input still costs double Opus input ($10 vs $5 per 1M tokens), so `muxer:a
 
 The agent states only facts given in its brief. When a fact is missing, it writes the string without that fact if the string still works. Otherwise it leaves a `[[NEEDS: ...]]` marker and reports the key as blocked. It measures length limits with a command and returns a keyed copy map, which the orchestrator hands to `muxer:builder` verbatim.
 
-A voice sample or style rules from the user take priority over the built-in rules. The agent also reads the "Writing rules" section of `~/.claude/CLAUDE.md` when that file has one. The session policy lists `muxer:copywriter` for user-facing product prose when `agy` is not on `PATH`, and `muxer:writer` keeps docs, READMEs, comments, and commit messages. When `agy` is installed, the policy lists `muxer:neon` for that work in its place.
+A voice sample or style rules from the user take priority over the built-in rules. The agent also reads the "Writing rules" section of `~/.claude/CLAUDE.md` when that file has one. The session policy lists `muxer:copywriter` for user-facing product prose and for all specs, decks, pitches and submissions when `agy` is not on `PATH`, and `muxer:writer` keeps READMEs, comments, commit messages, and config. When `agy` is installed, the policy lists `muxer:neon` for that work in its place.
 
 ### muxer:neon
 
-`muxer:neon` handles text that users read in the shipped product: page copy, UI strings, error and empty states, and store pages. Gemini Neon writes the copy through the `agy` CLI in its own voice, and an Opus checker verifies every string against the brief. Every claim must trace to a fact stated in the brief, and all limits and placeholders must hold. Neon never guesses: when the brief lacks a fact, it writes the string without that fact if the string can still do its job, and otherwise leaves a marker where the fact would go.
+`muxer:neon` handles text that users read in the shipped product (page copy, UI strings, error and empty states, and store pages) and all specs, decks, pitches and submissions, which the session policy treats as customer-facing copy. Gemini Neon writes the copy through the `agy` CLI in its own voice, and an Opus checker verifies every string against the brief. Every claim must trace to a fact stated in the brief, and all limits and placeholders must hold. Neon never guesses: when the brief lacks a fact, it writes the string without that fact if the string can still do its job, and otherwise leaves a marker where the fact would go.
 
-A string that fails verification returns to Neon in the same conversation with the defect named, for up to 2 revision rounds. The Opus checker has no say on style and never rewrites wording, because preserving Neon's voice is the reason to use this delegate. Because `agy`'s print mode writes files without asking, Neon runs from an empty temporary folder with the context quoted into its brief. The session policy lists `muxer:neon` only when `agy` is on `PATH`. When `agy` is present, the policy routes all user-facing product prose to `muxer:neon` while `muxer:writer` keeps docs, READMEs, comments, and commit messages; when `agy` is absent, that prose goes to `muxer:copywriter`. If `agy` is installed yet `muxer:neon` reports that `agy` or the Neon model is unavailable, the orchestrator tells you and does not fall back to Claude-written copy on its own.
+A string that fails verification returns to Neon in the same conversation with the defect named, for up to 2 revision rounds. The Opus checker has no say on style and never rewrites wording, because preserving Neon's voice is the reason to use this delegate. Because `agy`'s print mode writes files without asking, Neon runs from an empty temporary folder with the context quoted into its brief. The session policy lists `muxer:neon` only when `agy` is on `PATH`. When `agy` is present, the policy routes all user-facing product prose, and all specs, decks, pitches and submissions, to `muxer:neon` while `muxer:writer` keeps READMEs, comments, commit messages, and config; when `agy` is absent, that work goes to `muxer:copywriter`. If `agy` is installed yet `muxer:neon` reports that `agy` or the Neon model is unavailable, the orchestrator tells you and does not fall back to Claude-written copy on its own.
 
 ### Neon on demand
 
@@ -164,18 +291,25 @@ npm install -g @google/gemini-cli # then run `gemini` once to sign in
 - `MUXER_REPORT=off`: silences the after-task cost line.
 - `MUXER_REPORT=always`: prints the cost line after every turn that spent anything.
 - `MUXER_REPORT_MIN_USD=<n>`: sets the savings threshold for the cost line (default `0.25`).
+- `MUXER_EVAL=off|on|full`: forces the eval mode. It outranks the per-session and saved settings.
+- `MUXER_EVAL_HOOKS=block|remind|off`: how the eval hooks act. `block` is the default. `remind` lets a builder brief with no contract through with a reminder and skips the report check. `off` disables both checks.
+- `MUXER_PROMPT_LINT=remind|block|off`: how the prompt lint acts. `remind` is the default. `block` denies a subagent call whose brief has a finding. `off` turns off the brief hook and the session-start line.
+- `MUXER_PROMPT_LINT_RULES=<ids>|all`: the rules the brief hook runs, comma-separated. The default is `booster,verification-ritual,reasoning-scaffold,intermediate-review`.
+- `MUXER_REFS_CMD=<path>`: a reference library command. When set, the orchestrator is told to run `<path> find QUERY --kind KIND --limit 3` to get reference images for visual comparisons.
 
-Inside a session, `/mux` shows the routing table along with the cost model and session economics.
+Inside a session, `/mux` shows the routing table along with the cost model and session economics. `/mux eval` shows or sets the eval mode, and `/mux failures` summarises the failure log.
 
 ## Limits
 
 - Routing is advisory for the orchestrator, since it chooses which agent to spawn. The hard guarantees are the per-agent `model:` pins and the PreToolUse guard.
 - The orchestrator's own context, including prompt-cache re-reads, always bills at the session model's rate. If a session will be mostly reading and chatting instead of directing work, run it on a cheaper model from the start.
 - `muxer` prices everything at API list rates and does not know how a subscription plan counts usage. If you are on a plan, watch `/usage` to see the effect on your own plan.
+- The eval hooks check only that a contract and a Checks section are present, not that the evidence in them is true.
+- The eval tool passes no login for outside CLIs into a run, so the second-model review (mode `full`) cannot be measured through the offline suite.
 
 ## Tests
 
-A hermetic test suite covers the plugin manifests and the 3 hook scripts (`scripts/session-policy.sh`, `scripts/guard-model.sh`, `scripts/report-cost.sh`). Run it from the repo root:
+A hermetic test suite covers the plugin manifests and 12 scripts (`scripts/session-policy.sh`, `scripts/guard-model.sh`, `scripts/report-cost.sh`, `scripts/eval-mode.sh`, `scripts/guard-contract.sh`, `scripts/check-report.sh`, `scripts/check-prompts.sh`, `scripts/prompt-lint.sh`, `scripts/log-review-fail.sh`, `scripts/log-failure.sh`, `scripts/log-taste.sh`, `evals/run.sh`). Run it from the repo root:
 
 ```bash
 tests/run.sh            # every suite

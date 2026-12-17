@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: review-option-rename
+description: The reviewer must find that a renamed client option is still passed under its old name by a shared config the sync job spreads into createClient, outside the Done contract.
+tags: [reviewer, defect, outside-contract, hard]
+context:
+  scaffold_script: fixture.sh

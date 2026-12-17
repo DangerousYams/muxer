@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: review-tie-order
+description: The reviewer must find that the time tie-break subtracts "mm:ss" strings, gives NaN and leaves ties in input order, which the sample data hides.
+tags: [reviewer, defect, outside-contract, hard, holdout]
+context:
+  scaffold_script: fixture.sh

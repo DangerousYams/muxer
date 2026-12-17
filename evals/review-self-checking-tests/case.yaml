@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: review-self-checking-tests
+description: The reviewer must find that touching intervals are not merged, which the passing tests hide because the touching test compares mergeIntervals with itself.
+tags: [reviewer, defect, outside-contract, hard]
+context:
+  scaffold_script: fixture.sh

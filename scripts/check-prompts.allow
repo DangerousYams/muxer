@@ -1,0 +1,28 @@
+# check-prompts.sh allow list: RULE-ID, PATH, SNIPPET, REASON, tab-separated. Each entry suppresses one known finding.
+# A reason starts with "kept:" (deliberate, with the why) or "open:" (a candidate to fix, not yet decided). Triage of the first run, 2026-12-09.
+verification-ritual	agents/builder.md	verifies its own work before reporting. Escalate to the orche	kept: agent description that the orchestrator reads when routing, not an instruction to the builder
+verification-ritual	agents/builder.md	Verify before reporting: run the tests, build, or exercise the 	open: borderline, it names what to run. It could point at the run lines of the Done contract instead
+verification-ritual	agents/codex.md	verify your work and summarize what you changed".	kept: this text goes to OpenAI Codex, and the article measured Claude
+time-limit	agents/codex.md	timeout (10 minutes).	kept: the wrapper sets this Bash timeout itself, so it can see the limit
+time-limit	agents/gemini.md	timeout (10 minutes).	kept: the wrapper sets this Bash timeout itself, so it can see the limit
+mandatory-delegation	agents/neon-consult.md	never do the job yourself. No review of your own, no tuning, no d	kept: the user asked for work by Neon, so a wrapper that does the job itself defeats the agent
+fixed-process	agents/neon-consult.md	in this order. Give Neon paths, not pasted file conte	kept: fixed layout of the brief file, not a work procedure
+time-limit	agents/neon-consult.md	timeout 1800s \	open: Neon works under this limit and no line tells the wrapper to state it in the brief
+time-limit	agents/neon-consult.md	time limit in the task replaces `1800s`. An xhigh pass takes roughly 5 to 15 m	open: Neon works under this limit and no line tells the wrapper to state it in the brief
+time-limit	agents/neon-consult.md	timeout 1800s > "$WORK/round2.json" 2> "$WORK/round2.	open: Neon works under this limit and no line tells the wrapper to state it in the brief
+fixed-process	agents/neon-consult.md	in this order:	kept: fixed layout of the report that the orchestrator reads
+verification-ritual	agents/neon.md	check its output. Neon writes the copy. You write the br	kept: the fact check against the brief is what this agent is for, and the brief is its criterion
+time-limit	agents/neon.md	timeout 600s > round1.json 2> round1.err	open: Neon works under this limit and no line tells the wrapper to state it in the brief
+time-limit	agents/neon.md	timeout 600s > round2.json 2> round2.err	open: Neon works under this limit and no line tells the wrapper to state it in the brief
+fixed-budget	agents/runner.md	Cap quoted output at roughly 30 lines. When more matters, write the full outp	kept: limit on report length that protects the orchestrator context, and the same line gives the way out (a log file)
+fixed-budget	agents/scout.md	under ~300 words unless the request explicitly asked for	kept: limit on report length that protects the orchestrator context, lifted when the request asks for exhaustive detail
+intermediate-review	agents/writer.md	verify each edit landed (the Edit tool errors on failure	open: the Edit tool already errors on a failed edit. The part worth keeping is stop and report on an error
+mandatory-delegation	skills/mux/SKILL.md	Route each task to the cheapest model that can do 	kept: this is the tier-selection rule the plugin exists for (cheapest model that reaches full quality)
+booster	scripts/session-policy.sh	ALL user-facing product prose - web page co	open: capitals used for emphasis, lower case says the same thing
+mandatory-delegation	scripts/session-policy.sh	Route each task to the cheapest model that can do 	kept: this is the tier-selection rule the plugin exists for (cheapest model that reaches full quality)
+booster	scripts/session-policy.sh	ALL exploration, file-finding, reading and 	open: capitals used for emphasis, lower case says the same thing
+mandatory-delegation	scripts/session-policy.sh	Never read large files or logs in the main loop when scout can condense them.	open: mandated delegation to scout. The article measured a cost increase for this pattern on one model, and it is unmeasured for a cheaper tier
+mandatory-delegation	scripts/session-policy.sh	Never run builds or read raw command output in the main loop when runner can condense them; failures	open: mandated delegation to runner. Same question as the scout entry
+mandatory-delegation	scripts/session-policy.sh	Do not write these documents in the main loop either	kept: owner decision 2026-12-16, specs, decks, pitches and submissions are customer-facing copy and go to the copy delegate
+booster	scripts/session-policy.sh	NEVER DELEGATE below this loop: task decompos	open: capitals used for emphasis, lower case says the same thing
+booster	scripts/session-policy.sh	Do NOT pass your own diagnosis, suspected caus	open: capitals used for emphasis. The sentence already gives its reason

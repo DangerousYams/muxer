@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: arbiter-broken-layout-swapped
+description: The arbiter picks the intact render over one with an overlapping value and a clipped button (broken render is B).
+tags: [arbiter, clear]
+context:
+  scaffold_script: fixture.sh

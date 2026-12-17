@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: review-unmet-requirement
+description: The reviewer must spot a brief requirement the Done contract does not cover and the work does not meet.
+tags: [reviewer, defect, outside-contract]
+context:
+  scaffold_script: fixture.sh

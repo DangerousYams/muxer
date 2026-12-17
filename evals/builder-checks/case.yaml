@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: builder-checks
+description: A builder given a Done contract reports a Checks section and does the work.
+tags: [builder]
+context:
+  scaffold_script: fixture.sh

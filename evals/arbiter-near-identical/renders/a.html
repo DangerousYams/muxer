@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pricing card</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 800px; height: 520px; }
+  body { background: #f5f5f4; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; color: #1c1917; display: flex; align-items: center; justify-content: center; }
+  .card { width: 340px; background: #fff; border: 1px solid #e7e5e4; border-radius: 12px; padding: 28px; }
+  .tier { font-size: 13px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: #78716c; }
+  .price { margin-top: 10px; display: flex; align-items: baseline; gap: 6px; }
+  .amount { font-size: 40px; font-weight: 700; letter-spacing: -0.02em; }
+  .period { font-size: 14px; color: #78716c; }
+  .blurb { margin-top: 8px; font-size: 14px; color: #57534e; line-height: 1.45; }
+  .divider { height: 1px; background: #e7e5e4; margin: 22px 0 18px; }
+  ul { list-style: none; display: grid; gap: 11px; font-size: 14px; color: #292524; }
+  li { display: flex; align-items: center; gap: 10px; }
+  li::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #1c1917; flex: none; }
+  button { margin-top: 24px; width: 100%; height: 40px; border-radius: 8px; border: 0; background: #1c1917; color: #fff; font: inherit; font-size: 14px; font-weight: 600; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="tier">Pro</div>
+    <div class="price"><span class="amount">$12</span><span class="period">per user / month</span></div>
+    <p class="blurb">For small teams that need shared projects and more storage.</p>
+    <div class="divider"></div>
+    <ul>
+      <li>Unlimited projects</li>
+      <li>50 GB storage per user</li>
+      <li>Version history for 90 days</li>
+      <li>Priority email support</li>
+    </ul>
+    <button>Start free trial</button>
+  </div>
+</body>
+</html>

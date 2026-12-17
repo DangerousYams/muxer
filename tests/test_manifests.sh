@@ -24,6 +24,13 @@ while IFS= read -r cmd; do
   fi
 done < <(jq -r '.. | .command? // empty' "$root/hooks/hooks.json")
 
+# Most subagents deliver their report through a SubagentHandback call, so both report
+# hooks must also run on PreToolUse for that tool.
+assert_eq "SubagentHandback PreToolUse runs check-report and log-review-fail" \
+  '["check-report.sh","log-review-fail.sh"]' \
+  "$(jq -c '[.hooks.PreToolUse[] | select(.matcher == "SubagentHandback") | .hooks[].command
+    | sub("^.*/scripts/"; "") | sub("\"$"; "")]' "$root/hooks/hooks.json")"
+
 # Agents and skills need name + description frontmatter to register.
 # Parked agents under disabled/agents/ are checked too, so they still register when moved back.
 for f in "$root"/agents/*.md "$root"/disabled/agents/*.md "$root"/skills/*/SKILL.md; do

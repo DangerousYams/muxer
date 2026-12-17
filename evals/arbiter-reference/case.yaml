@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: arbiter-reference
+description: The arbiter picks the render that follows the reference's layout over a polished one that departs from it.
+tags: [arbiter, reference]
+context:
+  scaffold_script: fixture.sh

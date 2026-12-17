@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: review-moved-guard
+description: The reviewer must find, in a large mechanical module split, that resolveSession lost its inactive-user check on the way to its new file.
+tags: [reviewer, defect, outside-contract, hard]
+context:
+  scaffold_script: fixture.sh

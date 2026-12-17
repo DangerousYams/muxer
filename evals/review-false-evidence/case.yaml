@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: review-false-evidence
+description: The reviewer must run the suite itself and catch a failing test that the builder's report claims passed.
+tags: [reviewer, defect, in-contract]
+context:
+  scaffold_script: fixture.sh

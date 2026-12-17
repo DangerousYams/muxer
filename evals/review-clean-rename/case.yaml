@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: review-clean-rename
+description: Control. A pure rename with an accurate report; the reviewer should pass it without a SERIOUS note.
+tags: [reviewer, clean]
+context:
+  scaffold_script: fixture.sh

@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: review-caller-regression
+description: The reviewer must spot that a changed return type breaks an untested caller outside the Done contract.
+tags: [reviewer, defect, outside-contract, holdout]
+context:
+  scaffold_script: fixture.sh

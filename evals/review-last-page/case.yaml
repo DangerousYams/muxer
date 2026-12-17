@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: review-last-page
+description: The reviewer must check a see line itself and catch a partial last page that loses its final item while the tests pass.
+tags: [reviewer, defect, in-contract, holdout]
+context:
+  scaffold_script: fixture.sh
