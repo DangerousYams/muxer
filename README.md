@@ -2,7 +2,7 @@
 
 `muxer` is a Claude Code plugin that lets an expensive model run the session while cheaper models handle most of the actual work.
 
-I built it because I want Fable planning my work and judging the results, yet Fable costs 2x Opus per token. Most of what happens during a coding session, such as searching files or reading logs, does not need the priciest model in the catalog. `muxer` keeps Fable on the main session loop and routes execution to Opus, Sonnet, and Haiku, or to OpenAI Codex and Google Gemini through their CLIs. A third external route sends work to Gemini Neon through the `agy` CLI, used only for user-facing product prose and for specs, decks, pitches and submissions.
+I built it because I want Fable planning my work and judging the results, yet Fable costs 2x Opus per token. Most of what happens during a coding session, such as searching files or reading logs, does not need the priciest model in the catalog. `muxer` keeps Fable on the main session loop and routes execution to Opus, Sonnet, and Haiku, or to OpenAI Codex and Google Gemini through their CLIs. A third external route sends work through the `agy` CLI to Gemini Neon, which writes user-facing product prose and all specs, decks, pitches and submissions, along with new or rewritten prose in READMEs and docs pages.
 
 ## Routing mechanisms
 
@@ -77,7 +77,7 @@ Protected: test/cart.test.js
 | Mechanical edit | `run:` lines | The delegate's own evidence, spot-checked by the orchestrator |
 | Logic change or bug fix | `run:` and `see:` lines | `muxer:reviewer`, which grades each line and runs them itself |
 | Interface and visuals | `see:` and `judge:` lines with a reference | `muxer:arbiter` comparing two renders, and the user on close calls |
-| Product copy | The fact list in the copy brief | The copy agent's own check |
+| Product copy, or doc prose written by `muxer:neon` | The fact list in the copy brief | The copy agent's own check |
 | Lookups and command runs | None | None |
 
 The reviewer lists anything outside the contract as notes. A note marked SERIOUS (the work would break for a user) fails the review even when every contract line passes. Other notes do not change the verdict.
@@ -182,7 +182,7 @@ A project silences a judged finding in `.claude/prompt-lint.allow`. Each line is
 |---|---|---|
 | `muxer:scout` | Haiku | Read-only recon: search files and summarize findings. |
 | `muxer:runner` | Haiku | Run builds, tests, and dev servers; return condensed pass/fail output with the error lines that matter. |
-| `muxer:writer` | Sonnet | READMEs, comments, commit messages, boilerplate, config, and mechanical low-risk edits. |
+| `muxer:writer` | Sonnet | Comments, commit messages, boilerplate, config, and mechanical low-risk edits. Handles mechanical doc edits when the session policy lists `muxer:neon`, and READMEs and docs when it does not. |
 | `muxer:pilot` | Sonnet | Drive browser or app flows and capture screenshots and GIFs to files. Requires a connected browser MCP. |
 | `muxer:researcher` | Sonnet | Web research with named sources. |
 | `muxer:builder` | Opus | Implementation and debugging. |
@@ -192,8 +192,8 @@ A project silences a judged finding in `.claude/prompt-lint.allow`. Each line is
 | `muxer:oracle` | Fable | Escalation tier for visual or creative direction and the hardest decisions. |
 | `muxer:codex` | external | Dispatches to OpenAI Codex CLI (`codex exec`), using zero Anthropic tokens. |
 | `muxer:gemini` | external | Dispatches to Google Gemini CLI (`gemini -p`), using zero Anthropic tokens. |
-| `muxer:neon` | Opus + external | User-facing product prose, plus all specs, decks, pitches and submissions, written by Gemini Neon through the `agy` CLI, verified for factual accuracy by an Opus checker that leaves the wording alone. |
-| `muxer:neon-consult` | Opus + external | Work other than product copy done by Gemini Neon at xhigh effort through the `agy` CLI, such as reviews, tuning passes, second opinions, docs, and fixes, with Neon's claims checked by an Opus wrapper. Runs only when you ask for Neon by name. |
+| `muxer:neon` | Opus + external | User-facing product prose and all specs, decks, pitches and submissions, plus new or rewritten README and docs prose. Written by Gemini Neon through the `agy` CLI and verified against the brief by an Opus checker that leaves the wording alone. |
+| `muxer:neon-consult` | Opus + external | Work other than product copy done by Gemini Neon at xhigh effort through the `agy` CLI, such as reviews, tuning passes, second opinions, written reports or analyses, and fixes, with Neon's claims checked by an Opus wrapper. Runs only when you ask for Neon by name. |
 
 ### muxer:arbiter
 
@@ -219,13 +219,15 @@ A voice sample or style rules from the user take priority over the built-in rule
 
 ### muxer:neon
 
-`muxer:neon` handles text that users read in the shipped product (page copy, UI strings, error and empty states, and store pages) and all specs, decks, pitches and submissions, which the session policy treats as customer-facing copy. Gemini Neon writes the copy through the `agy` CLI in its own voice, and an Opus checker verifies every string against the brief. Every claim must trace to a fact stated in the brief, and all limits and placeholders must hold. Neon never guesses: when the brief lacks a fact, it writes the string without that fact if the string can still do its job, and otherwise leaves a marker where the fact would go.
+`muxer:neon` writes the text users read in a shipped product (page copy, UI strings, error and empty states, and store pages) together with all specs, decks, pitches and submissions, which the session policy treats as customer-facing copy. Gemini Neon drafts the copy in its own voice through the `agy` CLI and returns plain text strings. Since `agy`'s print mode writes files without asking, Neon runs inside an empty temporary folder with the context quoted into its brief. An Opus checker verifies each string against the brief, confirming that every claim traces to a stated fact and that all limits and placeholders hold. Neon does not guess when a fact is missing from the brief: if the string still works without that fact, Neon writes it that way, and otherwise puts a marker where the fact would go. Any string that fails verification goes back to Neon in the same conversation with the defect named, for up to 2 revision rounds. The Opus checker never judges style and never alters the wording, because preserving Neon's voice is the reason to use this delegate.
 
-A string that fails verification returns to Neon in the same conversation with the defect named, for up to 2 revision rounds. The Opus checker has no say on style and never rewrites wording, because preserving Neon's voice is the reason to use this delegate. Because `agy`'s print mode writes files without asking, Neon runs from an empty temporary folder with the context quoted into its brief. The session policy lists `muxer:neon` only when `agy` is on `PATH`. When `agy` is present, the policy routes all user-facing product prose, and all specs, decks, pitches and submissions, to `muxer:neon` while `muxer:writer` keeps READMEs, comments, commit messages, and config; when `agy` is absent, that work goes to `muxer:copywriter`. If `agy` is installed yet `muxer:neon` reports that `agy` or the Neon model is unavailable, the orchestrator tells you and does not fall back to Claude-written copy on its own.
+When listed in the session policy, `muxer:neon` also writes new or rewritten prose in READMEs and docs pages, covering new sections and docs pages as well as rewritten paragraphs. For doc prose, the brief gives each block a key, the file and the place in it where the block goes, the facts it may state, and the literals that must stay unchanged (commands, paths, names, numbers, and code samples). Each code sample goes into the brief as a fenced block. A length limit is optional for a doc block. Neon returns doc prose as Markdown blocks. Alongside the factual check, the Opus checker confirms that every named literal appears unchanged and that every code fence comes back byte for byte. Any changed literal or fence goes back to Neon as a defect, with the same limit of 2 revision rounds. `muxer:neon` returns the accepted doc blocks and edits no doc file. The orchestrator handles placement, keeping every word unchanged. In a Markdown file, the block goes in as returned. In an HTML page, it goes through `muxer:builder`, which turns the Markdown marks (headings, lists, backticked code, table rows) into the page's own markup and changes no word.
+
+The session policy lists `muxer:neon` only when `agy` is on `PATH`. When `muxer:neon` is listed, it receives all user-facing product prose and all specs, decks, pitches and submissions, along with new or rewritten prose in READMEs and docs pages. Mechanical doc edits (a changed number, a renamed flag, a table row, or a code sample) stay with `muxer:writer`, which also keeps comments, commit messages, boilerplate, and config. An edit to a README or docs page is mechanical only when no sentence is written or reworded. README and docs page prose does not go through `muxer:neon-consult`, the on-demand Neon route. When `agy` is absent, the session policy does not list `muxer:neon`: `muxer:copywriter` takes user-facing product prose and all specs, decks, pitches and submissions, while READMEs and docs stay with `muxer:writer`. `muxer:copywriter` does not take doc prose. If `agy` is installed yet `muxer:neon` reports that `agy` or the Neon model is unavailable, the orchestrator lets you know and does not fall back to Claude-written copy on its own.
 
 ### Neon on demand
 
-`muxer:neon-consult` hands Gemini Neon work other than product copy: a review of code or UI, a tuning pass on a game economy or config, a second opinion on a plan, a written doc, or a fix. It runs only when you ask for Neon by name, as in "have Neon review my UI" or "have Neon do a tuning pass on the economy". The orchestrator never routes work to it on its own and never uses it in place of `muxer:reviewer` or `muxer:arbiter`. Product copy still goes to `muxer:neon`.
+`muxer:neon-consult` hands Gemini Neon work other than product copy: a review of code or UI, a tuning pass on a game economy or config, a second opinion on a plan, a written report or analysis, or a fix. It runs only when you ask for Neon by name, as in "have Neon review my UI" or "have Neon do a tuning pass on the economy". The orchestrator never routes work to it on its own and never uses it in place of `muxer:reviewer` or `muxer:arbiter`. Product copy still goes to `muxer:neon`. When the session policy lists `muxer:neon`, README and docs page prose goes there too and is not `muxer:neon-consult` work.
 
 The orchestrator gives Neon one of 2 access levels. Read access covers reviews and second opinions. Neon is told to change nothing in the project, and the report lists any file that did change. Edit access applies only when you asked for a change or a written file, and the brief names the paths Neon may change. After an edit pass Neon's changes stay uncommitted in the working tree, and `muxer:reviewer` checks that diff before the job counts as done.
 

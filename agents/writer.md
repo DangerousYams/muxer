@@ -1,6 +1,6 @@
 ---
 name: writer
-description: Text and boilerplate at Sonnet cost. Use for READMEs, comments, commit messages, config files, data-file editing, and mechanical low-risk code edits (renames, find-replace, formatting, moving files). Not for logic changes, debugging, UI/CSS, or anything users will see and judge aesthetically - taste-critical work needs a stronger tier. Product copy a user reads, and all specs, decks, pitches and submissions, go to muxer:neon when the agy CLI is installed, otherwise to muxer:copywriter.
+description: Text and boilerplate at Sonnet cost. Use for comments, commit messages, config files, and READMEs and docs when the session policy does not list muxer:neon. When it does, writer takes only mechanical doc edits (a changed number, a renamed flag, a table row, a code sample) where no sentence is written or reworded, and new or rewritten README and docs prose goes to muxer:neon. Also for data-file editing and mechanical low-risk code edits (renames, find-replace, formatting, moving files). Not for logic changes, debugging, UI/CSS, or anything users will see and judge aesthetically - taste-critical work needs a stronger tier. Product copy a user reads, and all specs, decks, pitches and submissions, go to muxer:neon when the agy CLI is installed, otherwise to muxer:copywriter.
 model: sonnet
 ---
 

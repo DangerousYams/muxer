@@ -25,7 +25,7 @@ Quality is the constraint, cost is optimized within it. Route each task to the c
 |---|---|---|
 | muxer:scout | Haiku | Exploration, file-finding, reading and summarizing logs/docs/code. Read-only. |
 | muxer:runner | Haiku | Fire builds, tests, dev servers; condensed pass/fail with the error lines that matter. Never edits code. |
-| muxer:writer | Sonnet | READMEs, comments, commit messages, boilerplate, config, mechanical low-risk edits. |
+| muxer:writer | Sonnet | Comments, commit messages, boilerplate, config, mechanical low-risk edits. READMEs and docs when muxer:neon is not listed; when it is, only mechanical doc edits (a changed number, a renamed flag, a table row, a code sample) where no sentence is written or reworded. |
 | muxer:pilot | Sonnet | Drive browser/app flows, capture screenshots and GIFs to files. Facts and artifact paths only; taste verdicts go to arbiter. Needs a browser MCP (Claude in Chrome) in the session. |
 | muxer:researcher | Sonnet | Web research with named sources. Prefer over general-purpose for research: a cheaper tier (the guard caps general-purpose at Opus) with a tighter sourcing contract. |
 | muxer:builder | Opus | Implementing and debugging code. The default for code changes. |
@@ -35,8 +35,8 @@ Quality is the constraint, cost is optimized within it. Route each task to the c
 | muxer:oracle | Fable | Escalation: visual/creative direction, hardest design decisions. Billed at the Fable rate, so one shot with full context. |
 | muxer:codex | external | OpenAI Codex CLI. Work bills to the user's OpenAI account, zero Anthropic tokens. |
 | muxer:gemini | external | Google Gemini CLI. Work bills to the user's Google account, zero Anthropic tokens. Huge-context summarization. |
-| muxer:neon | Opus + external | User-facing product prose, and all specs, decks, pitches and submissions, treated as customer-facing copy. Gemini Neon writes it through the agy CLI; an Opus checker verifies facts, limits, and placeholders against the brief and sends those defects back to Neon. It has no say on style and never rewrites the wording. Returns a keyed copy map. Listed in the policy only when agy is on PATH. |
-| muxer:neon-consult | Opus + external | On demand only: work other than product copy when the user names Neon (UI or code review, tuning pass, second opinion, doc, fix). Gemini Neon runs at xhigh through the agy CLI with read or edit access; an Opus checker tags each finding CONFIRMED, UNCONFIRMED or WRONG and drops none. Never auto-routed and never a stand-in for reviewer or arbiter. Listed in the policy only when agy is on PATH. |
+| muxer:neon | Opus + external | User-facing product prose, and all specs, decks, pitches and submissions, treated as customer-facing copy. Also new or rewritten prose in READMEs and docs pages (any doc edit that writes or rewords a sentence), returned as Markdown blocks with commands, paths, names, numbers and code samples kept exact; it edits no doc file. Gemini Neon writes it through the agy CLI; an Opus checker verifies facts, limits, and placeholders against the brief and sends those defects back to Neon. It has no say on style and never rewrites the wording. Returns a keyed copy map. Listed in the policy only when agy is on PATH. |
+| muxer:neon-consult | Opus + external | On demand only: work other than product copy when the user names Neon (UI or code review, tuning pass, second opinion, report or analysis, fix). Gemini Neon runs at xhigh through the agy CLI with read or edit access; an Opus checker tags each finding CONFIRMED, UNCONFIRMED or WRONG and drops none. Never auto-routed and never a stand-in for reviewer or arbiter. Listed in the policy only when agy is on PATH. |
 
 ## Eval layer
 

@@ -49,6 +49,14 @@ log_failure_script="$plugin_root/scripts/log-failure.sh"
 log_taste_script="$plugin_root/scripts/log-taste.sh"
 policy_script="$plugin_root/scripts/session-policy.sh"
 
+# muxer:neon is listed when its agent is registered (agents/neon.md exists) and the agy CLI is on
+# PATH. Set here because the WHO CHECKS line in the EVAL block, which --eval-text also prints, and
+# the delegate bullets below both depend on it.
+neon_listed=""
+if [ -f "$plugin_root/agents/neon.md" ] && command -v agy >/dev/null 2>&1; then
+  neon_listed=1
+fi
+
 # Sets eval_mode and eval_source from eval-mode.sh show. Anything unexpected means on/default.
 resolve_eval_mode() {
   local sid="$1" line re rc
@@ -106,7 +114,7 @@ WHO CHECKS, by kind of task:
 - Mechanical edit: run lines. Accept on the evidence in the delegate report. Check one line yourself, and the diff of any protected file.
 - Logic change or bug fix: run and see lines. muxer:reviewer grades each line and runs them itself.
 - Interface, visuals, motion, game feel: see and judge lines with a reference. muxer:arbiter compares rendered output (TASTE BY COMPARISON below). The user decides close calls.
-- Product copy: the fact list in the copy brief is the contract, and the copy agent'"'"'s own check stands.
+- Product copy{{DOC_PROSE_CLAUSE}}: the fact list in the copy brief is the contract, and the copy agent'"'"'s own check stands.
 - Change to an agent prompt or to this policy: run the offline suite in the plugin repo.
 The evaluator grades each line PASS, FAIL or CANNOT TELL and lists anything else it noticed as notes. A note marked SERIOUS (the work would break for a user) fails the review even when every line passes. Other notes do not fail the task: you decide whether a note is a defect or a new contract line. An edit to a protected file fails its line unless the brief allowed it. One evaluator pass per round. No repeat reviews at one tier, no panels of reviewers, no scores out of 10.
 
@@ -122,7 +130,7 @@ eval_changing_on='CHANGING EVAL MODE. When the user says eval off, eval on, eval
 
 # The EVAL block for one mode with every placeholder filled. Args: mode source session_id.
 fill_eval_text() {
-  local mode="$1" source="$2" sid="$3" text refs_clause="" unreviewed_clause="" n
+  local mode="$1" source="$2" sid="$3" text refs_clause="" unreviewed_clause="" doc_prose_clause="" n
   case "$mode" in
     off)
       text="$eval_off_text" ;;
@@ -154,6 +162,7 @@ ${eval_changing_on}" ;;
     if [ "$n" -ge 10 ] 2>/dev/null; then
       unreviewed_clause=" The log has $n entries nobody has reviewed. Tell the user once this session and offer /mux failures."
     fi
+    [ -n "$neon_listed" ] && doc_prose_clause=" and doc prose (READMEs, docs pages) written by muxer:neon"
   fi
 
   if [ -n "$sid" ]; then
@@ -166,6 +175,7 @@ ${eval_changing_on}" ;;
   text=$(replace_all "$text" "{{SOURCE}}" "$source")
   text=$(replace_all "$text" "{{REFS_CLAUSE}}" "$refs_clause")
   text=$(replace_all "$text" "{{UNREVIEWED_CLAUSE}}" "$unreviewed_clause")
+  text=$(replace_all "$text" "{{DOC_PROSE_CLAUSE}}" "$doc_prose_clause")
   text=$(replace_all "$text" "{{EVAL_MODE_CMD}}" "$(quote_path "$eval_mode_script")")
   text=$(replace_all "$text" "{{POLICY_CMD}}" "$(quote_path "$policy_script")")
   text=$(replace_all "$text" "{{LOG_FAILURE_CMD}}" "$(quote_path "$log_failure_script")")
@@ -241,27 +251,35 @@ else
   verify_bullets="$verify_bullets_on"
 fi
 
-# Product copy has two possible delegates and at most one is listed. muxer:neon gets the bullet when its
-# agent is registered (agents/neon.md exists) and the agy CLI is on PATH. Otherwise muxer:copywriter
-# (Opus with built-in plain-English rules) gets it when agents/copywriter.md exists. Moving neon.md out
-# of agents/ (to disabled/agents/, as v0.7.4 through v0.8.1 did) parks the neon route without a code change.
+# Product copy has two possible delegates and at most one is listed. muxer:neon gets the bullet when
+# neon_listed is set (above). Otherwise muxer:copywriter (Opus with built-in plain-English rules) gets
+# it when agents/copywriter.md exists. Moving neon.md out of agents/ (to disabled/agents/, as v0.7.4
+# through v0.8.1 did) parks the neon route without a code change.
+# New or rewritten README and docs prose follows neon: with neon listed it goes to neon and writer keeps
+# mechanical doc edits; without neon, writer keeps READMEs and copywriter does not take doc prose.
 copywriter_line=""
 neon_line=""
-if [ -n "$plugin_root" ] && [ -f "$plugin_root/agents/neon.md" ] && command -v agy >/dev/null 2>&1; then
+writer_line='- muxer:writer (Sonnet): READMEs, comments, commit messages, boilerplate, config, mechanical low-risk edits only. Never UI, CSS, product copy, specs, decks, pitches, submissions, or anything the user will see and judge aesthetically.'
+if [ -n "$neon_listed" ]; then
+  writer_line='- muxer:writer (Sonnet): comments, commit messages, boilerplate, config, mechanical low-risk edits, and mechanical edits to READMEs and docs (a changed number, a renamed flag, a table row, a code sample) where no sentence is written or reworded. New or rewritten README and docs prose goes to muxer:neon. Never UI, CSS, product copy, specs, decks, pitches, submissions, or anything the user will see and judge aesthetically.'
   neon_line="
-- muxer:neon (Gemini Neon through the agy CLI, fact-checked by Opus): ALL user-facing product prose - web page copy, app and game UI strings, microcopy, error and empty states, onboarding, store pages, announcements - and all specs, decks, pitches and submissions (grant, award, store and similar applications). Treat every one of those documents as customer-facing copy, whoever the reader is. It outranks writer for anything a user reads in the shipped product and for every such document; writer keeps READMEs, comments, commit messages and config. Do not write these documents in the main loop either: you decide the structure, the section list and the fact list, and the copy delegate writes the words. For a document, the strings are its sections and slide texts: give each one a key, its job, a length limit and the facts it may state. Decide the list of strings yourself first, then brief neon with the surface each string sits on, per-string limits, every fact the copy may state, placeholders, and a voice sample only when the user has supplied one. Do not describe a tone of your own. It returns a keyed copy map: get that map BEFORE builder implements the surface, and hand builder the strings verbatim. The voice is Neon's by the user's choice, so no Claude model judges or edits the wording: not the checker, not builder, not reviewer or arbiter, not you. The taste-critical verification rule below does not apply to Neon copy. The Opus checker only verifies facts, limits, and placeholders against your brief, which is why the brief must list the facts in full. A string that states something false or breaks a limit goes back through neon with the reason; only the user rejects or rewrites copy on taste. A batch that includes hero copy (headlines, taglines, store-page leads) runs on Neon xhigh and can take 5 to 10 minutes, so send hero strings and UI strings as separate neon tasks in one message. Neon tokens bill to the Google account; the Opus checker bills as an Opus subagent. If neon reports agy or the Neon model unavailable, tell the user; do not fall back to Claude-written copy on your own."
+- muxer:neon (Gemini Neon through the agy CLI, fact-checked by Opus): ALL user-facing product prose - web page copy, app and game UI strings, microcopy, error and empty states, onboarding, store pages, announcements - and all specs, decks, pitches and submissions (grant, award, store and similar applications). Treat every one of those documents as customer-facing copy, whoever the reader is. It also writes new or rewritten prose in READMEs and docs pages: a new section, a rewritten paragraph, a new docs page. It outranks writer for anything a user reads in the shipped product, for every such document and for new or rewritten doc prose; writer keeps comments, commit messages, config and mechanical doc edits (a changed number, a renamed flag, a table row, a code sample), and an edit is mechanical only when no sentence is written or reworded. Do not write these documents in the main loop either: you decide the structure, the section list and the fact list, and the copy delegate writes the words. For a document, the strings are its sections and slide texts: give each one a key, its job, a length limit and the facts it may state. For doc prose, the strings are sections and paragraphs, each with a key, the file and place it goes and the facts it may state; list every literal that must stay exact (commands, paths, names, numbers, code samples), and send a corrected fact back to neon when one turns out wrong. Neon returns Markdown blocks and edits no doc file. Place each block with every word unchanged: in a Markdown file as returned, by you or through muxer:writer as a mechanical edit; in an HTML page through muxer:builder, which turns the Markdown marks (headings, lists, backticked code, table rows) into the page's own markup and changes no word. Decide the list of strings yourself first, then brief neon with the surface each string sits on, per-string limits, every fact the copy may state, placeholders, and a voice sample only when the user has supplied one. Do not describe a tone of your own. It returns a keyed copy map: get that map BEFORE builder implements the surface, and hand builder the strings verbatim. The voice is Neon's by the user's choice, so no Claude model judges or edits the wording: not the checker, not builder, not reviewer or arbiter, not you. The taste-critical verification rule below does not apply to Neon copy. The Opus checker only verifies facts, limits, and placeholders against your brief, which is why the brief must list the facts in full. A string that states something false or breaks a limit goes back through neon with the reason; only the user rejects or rewrites copy on taste. A batch that includes hero copy (headlines, taglines, store-page leads) runs on Neon xhigh and can take 5 to 10 minutes, so send hero strings and UI strings as separate neon tasks in one message. Neon tokens bill to the Google account; the Opus checker bills as an Opus subagent. If neon reports agy or the Neon model unavailable, tell the user; do not fall back to Claude-written copy on your own."
 elif [ -n "$plugin_root" ] && [ -f "$plugin_root/agents/copywriter.md" ]; then
   copywriter_line="
 - muxer:copywriter (Opus): ALL user-facing product prose - web page copy, app and game UI strings, microcopy, error and empty states, onboarding, store pages, announcements - and all specs, decks, pitches and submissions (grant, award, store and similar applications). Treat every one of those documents as customer-facing copy, whoever the reader is. It outranks writer for anything a user reads in the shipped product and for every such document; writer keeps READMEs, comments, commit messages and config. Do not write these documents in the main loop either: you decide the structure, the section list and the fact list, and the copy delegate writes the words. For a document, the strings are its sections and slide texts: give each one a key, its job, a length limit and the facts it may state. It writes plain, human English from a rule set built into its prompt and states only the facts you give it. Decide the list of strings yourself first, then brief it with the surface each string appears on, per-string limits, every fact the copy may state, placeholders, and a voice sample or style rules only when the user has supplied them. Do not describe a tone of your own. It returns a keyed copy map: get that map BEFORE builder implements the surface, and hand builder the strings verbatim. A key it marks BLOCKED needs a fact from the user; nobody invents that fact to fill the gap."
 fi
 
 # On-demand Neon work other than product copy. Gated on its own agent file and agy, independent of the
-# product-copy choice above; listed right after that bullet. The text has no $, backtick, backslash or
-# double quote, so a double-quoted string carries its single quotes and double hyphens as written.
+# product-copy choice above; listed right after that bullet. The text has no backtick, backslash or
+# double quote and no $ other than consult_doc_clause, so a double-quoted string carries its single
+# quotes and double hyphens as written. With neon listed, README and docs prose has its own route too,
+# and consult_doc_clause says so.
 neon_consult_line=""
+consult_doc_clause=""
+[ -n "$neon_listed" ] && consult_doc_clause=" Nor is it for README and docs page prose, which goes to muxer:neon."
 if [ -n "$plugin_root" ] && [ -f "$plugin_root/agents/neon-consult.md" ] && command -v agy >/dev/null 2>&1; then
   neon_consult_line="
-- muxer:neon-consult (Gemini Neon at xhigh through the agy CLI, claims checked by Opus): ON DEMAND ONLY. Use it when the user names Neon for work other than product copy - 'have Neon review my UI', 'have Neon do a tuning pass on the economy', a second opinion on a plan, a written doc, a fix. Never route to it on your own and never use it in place of reviewer or arbiter. The one exception is the SECOND MODEL rule under EVAL, which applies only in eval mode full. It is not for product copy, which keeps its own route above. Before you call it, set Neon up to succeed, because a failed xhigh run costs 5 to 15 minutes. Decide the access level: read for reviews and second opinions, edit only when the user asked for a change or a written file, and then name the paths it may change. Give the project root and the paths in scope. Make the inputs real: start the app (muxer:runner) and pass the URL, or capture screenshots (muxer:pilot) and pass the file paths, and pass the commands for tests, builds and screenshots that you have confirmed work on this machine. Neon can run commands and open image files, so visual work is judged from pixels, never from code alone. Write a context section with every project fact and goal Neon needs: what the project is, how it is laid out, how to run it, the design intent, target numbers for a tuning pass, constraints, what the user cares about most. Pass the user's request in their words and say what done looks like. Do NOT pass your own diagnosis, suspected causes or preferred answer: a second model is only useful if it has not seen yours. Add 'permissions: skip' to the brief only when the user has approved --dangerously-skip-permissions for Neon, in this session or in their own standing instructions; never on your own. It returns Neon's findings in Neon's words, each tagged CONFIRMED, UNCONFIRMED or WRONG by the Opus checker, with none dropped. The report also lists the files that changed and any process Neon may have left running; pass those on to the user. Show the user every finding with its tag. Do not filter, re-rank or reword them, and do not act on them until the user says which to take up. After an edit pass Neon's changes sit uncommitted in the working tree: have muxer:reviewer check that diff before you call the job done. Neon tokens bill to the Google account; the Opus wrapper bills as an Opus subagent. If it reports agy or the Neon model unavailable, or a permission that agy denied, tell the user; do not redo the job with a Claude model on your own."
+- muxer:neon-consult (Gemini Neon at xhigh through the agy CLI, claims checked by Opus): ON DEMAND ONLY. Use it when the user names Neon for work other than product copy - 'have Neon review my UI', 'have Neon do a tuning pass on the economy', a second opinion on a plan, a written report or analysis, a fix. Never route to it on your own and never use it in place of reviewer or arbiter. The one exception is the SECOND MODEL rule under EVAL, which applies only in eval mode full. It is not for product copy, which keeps its own route above.${consult_doc_clause} Before you call it, set Neon up to succeed, because a failed xhigh run costs 5 to 15 minutes. Decide the access level: read for reviews and second opinions, edit only when the user asked for a change or a written file, and then name the paths it may change. Give the project root and the paths in scope. Make the inputs real: start the app (muxer:runner) and pass the URL, or capture screenshots (muxer:pilot) and pass the file paths, and pass the commands for tests, builds and screenshots that you have confirmed work on this machine. Neon can run commands and open image files, so visual work is judged from pixels, never from code alone. Write a context section with every project fact and goal Neon needs: what the project is, how it is laid out, how to run it, the design intent, target numbers for a tuning pass, constraints, what the user cares about most. Pass the user's request in their words and say what done looks like. Do NOT pass your own diagnosis, suspected causes or preferred answer: a second model is only useful if it has not seen yours. Add 'permissions: skip' to the brief only when the user has approved --dangerously-skip-permissions for Neon, in this session or in their own standing instructions; never on your own. It returns Neon's findings in Neon's words, each tagged CONFIRMED, UNCONFIRMED or WRONG by the Opus checker, with none dropped. The report also lists the files that changed and any process Neon may have left running; pass those on to the user. Show the user every finding with its tag. Do not filter, re-rank or reword them, and do not act on them until the user says which to take up. After an edit pass Neon's changes sit uncommitted in the working tree: have muxer:reviewer check that diff before you call the job done. Neon tokens bill to the Google account; the Opus wrapper bills as an Opus subagent. If it reports agy or the Neon model unavailable, or a permission that agy denied, tell the user; do not redo the job with a Claude model on your own."
 fi
 
 common_policy='MUXER ROUTING POLICY (plugin: muxer). PRIME RULE: quality is the constraint, cost is optimized within it. Route each task to the cheapest model that can do it TO FULL QUALITY - and when unsure which tier suffices, route UP a tier. Substandard delegate output defeats the purpose: rework costs more than the tokens saved. Savings come from routing genuinely simple work down, never from stretching cheap models past their reliability.
@@ -270,7 +288,7 @@ Delegates:
 - muxer:scout (Haiku): ALL exploration, file-finding, reading and summarizing logs/docs/code. Never read large files or logs in the main loop when scout can condense them. 3 or more related lookups go in one scout brief, not one by one in the main loop.
 - muxer:runner (Haiku): fire builds, test suites, dev servers, and other commands; returns a condensed verdict plus the error lines that matter. Never run builds or read raw command output in the main loop when runner can condense them; failures needing diagnosis go to builder afterwards.
 - muxer:builder (Opus): default for implementing and debugging code.
-- muxer:writer (Sonnet): READMEs, comments, commit messages, boilerplate, config, mechanical low-risk edits only. Never UI, CSS, product copy, specs, decks, pitches, submissions, or anything the user will see and judge aesthetically.
+'"${writer_line}"'
 - muxer:pilot (Sonnet): drive the browser or app through an interaction script and capture screenshots/GIFs to files. Keeps page dumps and pixels out of the main loop; reports artifact paths and facts, never taste verdicts - judge its captures via muxer:arbiter. Needs browser tools in the session (Claude in Chrome extension or another browser MCP); without them it stops and reports.
 - muxer:researcher (Sonnet): web research - search, fetch, synthesize with named sources. Prefer over general-purpose for research: a cheaper tier (the model guard caps general-purpose at Opus) with a tighter sourcing contract.
 - muxer:reviewer (Opus): verify completed subagent work instead of re-reading diffs in the main loop.

@@ -170,6 +170,64 @@ assert_contains "shipped copywriter bullet covers specs, decks, pitches and subm
 assert_contains "shipped copywriter bullet treats those documents as customer-facing copy" "Treat every one of those documents as customer-facing copy" "$(printf '%s\n' "$ctx" | grep '^- muxer:copywriter (')"
 assert_contains "shipped writer bullet without agy excludes specs, decks, pitches, submissions" "specs, decks, pitches, submissions" "$(printf '%s\n' "$ctx" | grep '^- muxer:writer ')"
 
+# Doc prose: with neon listed, new or rewritten README and docs prose goes to neon and writer keeps
+# mechanical doc edits, where no sentence is written or reworded. Neon returns blocks and edits no doc
+# file; an HTML page gets them through builder. Without neon, the writer and copywriter bullets are the
+# v0.12.0 text.
+writer_old="- muxer:writer (Sonnet): READMEs, comments, commit messages, boilerplate, config, mechanical low-risk edits only. Never UI, CSS, product copy, specs, decks, pitches, submissions, or anything the user will see and judge aesthetically."
+writer_new="- muxer:writer (Sonnet): comments, commit messages, boilerplate, config, mechanical low-risk edits, and mechanical edits to READMEs and docs (a changed number, a renamed flag, a table row, a code sample) where no sentence is written or reworded. New or rewritten README and docs prose goes to muxer:neon. Never UI, CSS, product copy, specs, decks, pitches, submissions, or anything the user will see and judge aesthetically."
+copywriter_old="- muxer:copywriter (Opus): ALL user-facing product prose - web page copy, app and game UI strings, microcopy, error and empty states, onboarding, store pages, announcements - and all specs, decks, pitches and submissions (grant, award, store and similar applications). Treat every one of those documents as customer-facing copy, whoever the reader is. It outranks writer for anything a user reads in the shipped product and for every such document; writer keeps READMEs, comments, commit messages and config. Do not write these documents in the main loop either: you decide the structure, the section list and the fact list, and the copy delegate writes the words. For a document, the strings are its sections and slide texts: give each one a key, its job, a length limit and the facts it may state. It writes plain, human English from a rule set built into its prompt and states only the facts you give it. Decide the list of strings yourself first, then brief it with the surface each string appears on, per-string limits, every fact the copy may state, placeholders, and a voice sample or style rules only when the user has supplied them. Do not describe a tone of your own. It returns a keyed copy map: get that map BEFORE builder implements the surface, and hand builder the strings verbatim. A key it marks BLOCKED needs a fact from the user; nobody invents that fact to fill the gap."
+checks_old="- Product copy: the fact list in the copy brief is the contract, and the copy agent's own check stands."
+for model in claude-fable-5-2 claude-opus-4-8; do
+  ctx=$(printf '{"model":"%s","session_id":"t"}' "$model" | MUXER_EVAL=on PATH="$stub/with:/usr/bin:/bin" "$S" | jq -r '.hookSpecificOutput.additionalContext')
+  neon_b=$(printf '%s\n' "$ctx" | grep '^- muxer:neon (')
+  writer_b=$(printf '%s\n' "$ctx" | grep '^- muxer:writer ')
+  consult_b=$(printf '%s\n' "$ctx" | grep '^- muxer:neon-consult ')
+  assert_contains "$model neon bullet takes new or rewritten README and docs prose" "new or rewritten prose in READMEs and docs pages" "$neon_b"
+  assert_contains "$model neon bullet leaves mechanical doc edits to writer" "writer keeps comments, commit messages, config and mechanical doc edits (a changed number, a renamed flag, a table row, a code sample)" "$neon_b"
+  assert_not_contains "$model neon bullet no longer gives READMEs to writer" "writer keeps READMEs" "$neon_b"
+  assert_contains "$model neon bullet says how to brief doc prose" "list every literal that must stay exact (commands, paths, names, numbers, code samples)" "$neon_b"
+  assert_contains "$model neon bullet defines a mechanical doc edit" "an edit is mechanical only when no sentence is written or reworded" "$neon_b"
+  assert_contains "$model neon bullet covers new or rewritten doc prose" "for every such document and for new or rewritten doc prose;" "$neon_b"
+  assert_not_contains "$model neon bullet has no bare 'new doc prose'" "for new doc prose;" "$neon_b"
+  assert_contains "$model neon bullet says neon edits no doc file" "Neon returns Markdown blocks and edits no doc file." "$neon_b"
+  assert_contains "$model neon bullet places Markdown files as returned" "in a Markdown file as returned" "$neon_b"
+  assert_contains "$model neon bullet sends HTML pages through builder" "in an HTML page through muxer:builder, which turns the Markdown marks (headings, lists, backticked code, table rows) into the page's own markup and changes no word" "$neon_b"
+  assert_not_contains "$model neon bullet drops verbatim placement" "place the returned text verbatim" "$neon_b"
+  assert_contains "$model writer bullet with neon defines a mechanical doc edit" "where no sentence is written or reworded" "$writer_b"
+  assert_contains "$model neon-consult bullet excludes README and docs prose" "Nor is it for README and docs page prose, which goes to muxer:neon." "$consult_b"
+  assert_contains "$model neon-consult bullet offers a written report or analysis" "a written report or analysis" "$consult_b"
+  assert_not_contains "$model neon-consult bullet no longer offers a written doc" "a written doc" "$consult_b"
+  assert_eq "$model writer bullet with neon is the doc-prose text" "$writer_new" "$writer_b"
+  case "$writer_b" in
+    "- muxer:writer (Sonnet): READMEs,"*) _bad "$model writer bullet with neon does not start with READMEs" "no leading READMEs" "$writer_b" ;;
+    *) _ok "$model writer bullet with neon does not start with READMEs" ;;
+  esac
+  assert_contains "$model WHO CHECKS with neon covers doc prose" "doc prose" "$(printf '%s\n' "$ctx" | grep '^- Product copy')"
+  ctx=$(printf '{"model":"%s","session_id":"t"}' "$model" | MUXER_EVAL=on PATH="$stub/without:/usr/bin:/bin" "$S" | jq -r '.hookSpecificOutput.additionalContext')
+  assert_eq "$model writer bullet without neon is unchanged" "$writer_old" "$(printf '%s\n' "$ctx" | grep '^- muxer:writer ')"
+  assert_eq "$model copywriter bullet without neon is unchanged" "$copywriter_old" "$(printf '%s\n' "$ctx" | grep '^- muxer:copywriter ')"
+  assert_eq "$model WHO CHECKS without neon is unchanged" "$checks_old" "$(printf '%s\n' "$ctx" | grep '^- Product copy')"
+done
+
+# Parked neon: a plugin root copy with agents/neon.md moved to disabled/agents/, while neon-consult.md
+# and agy stay. muxer:neon is not listed, so writer keeps READMEs and neon-consult names no doc route.
+parked=$(mktemp -d)
+cp -R "$root/scripts" "$root/agents" "$parked/"
+mkdir -p "$parked/disabled/agents"
+mv "$parked/agents/neon.md" "$parked/disabled/agents/neon.md"
+for model in claude-fable-5-2 claude-opus-4-8; do
+  ctx=$(printf '{"model":"%s","session_id":"t"}' "$model" | MUXER_EVAL=on PATH="$stub/with:/usr/bin:/bin" "$parked/scripts/session-policy.sh" | jq -r '.hookSpecificOutput.additionalContext')
+  consult_b=$(printf '%s\n' "$ctx" | grep '^- muxer:neon-consult ')
+  assert_eq "$model parked: writer bullet is unchanged" "$writer_old" "$(printf '%s\n' "$ctx" | grep '^- muxer:writer ')"
+  assert_eq "$model parked: neon-consult is listed once" "1" "$(printf '%s\n' "$ctx" | grep -c '^- muxer:neon-consult ')"
+  assert_not_contains "$model parked: neon-consult names no README or docs route" "README and docs page prose" "$consult_b"
+  assert_not_contains "$model parked: neon-consult sends nothing to muxer:neon" "goes to muxer:neon" "$consult_b"
+  assert_eq "$model parked: no muxer:neon bullet" "0" "$(printf '%s\n' "$ctx" | grep -c '^- muxer:neon (')"
+  assert_eq "$model parked: WHO CHECKS is unchanged" "$checks_old" "$(printf '%s\n' "$ctx" | grep '^- Product copy')"
+done
+rm -rf "$parked"
+
 # Sandbox copies of the plugin cover each combination of registered agents and agy.
 sandbox=$(mktemp -d)
 mkdir -p "$sandbox/scripts" "$sandbox/agents"
@@ -394,6 +452,13 @@ done
 blk=$(eval_block "$(policy_ctx on claude-opus-4-8)")
 txt=$(MUXER_EVAL=on PATH="$WITH" "$ESB" --eval-text --always </dev/null)
 assert_eq "eval-text --always equals the block for a session with no id" "$blk" "$txt"
+# With neon listed, the WHO CHECKS line names doc prose in the policy and in --eval-text alike.
+printf -- '---\nname: neon\ndescription: stub\n---\n' > "$esb/agents/neon.md"
+blk=$(eval_block "$(policy_ctx on claude-opus-4-8 abc-123)")
+txt=$(MUXER_EVAL=on PATH="$WITH" "$ESB" --eval-text --session abc-123 </dev/null)
+assert_eq "eval-text with neon equals the block in the policy" "$blk" "$txt"
+assert_contains "eval-text with neon names doc prose under WHO CHECKS" "doc prose" "$(printf '%s\n' "$txt" | grep '^- Product copy')"
+rm -f "$esb/agents/neon.md"
 printf 'left on stdin\n' > "$esb/stdin.txt"
 out=$({ MUXER_EVAL=on PATH="$WITH" "$ESB" --eval-text --session abc-123 >/dev/null; echo "rc=$?"; cat; } < "$esb/stdin.txt")
 assert_eq "eval-text exits 0 and leaves stdin unread" "rc=0

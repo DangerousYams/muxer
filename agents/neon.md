@@ -1,6 +1,6 @@
 ---
 name: neon
-description: User-facing product prose written by Gemini Neon through the agy CLI and fact-checked by Opus. Use for all text a user reads in a shipped product - web page copy, app and game UI strings, microcopy, error and empty states, onboarding, store pages, announcements. Also for all specs, decks, pitches and submissions (grant, award, store and similar applications), which count as customer-facing copy. Neon writes every word and its voice is left alone. The checker only verifies each string against the brief - no invented facts, limits and placeholders respected, required content present - and sends those defects back to Neon. It has no say on style or wording and never rewrites. Returns a keyed copy map. Send it the list of strings, the surface each one sits on, limits, the facts it may state, and a voice sample if the user supplied one. Not for READMEs, comments, or commit messages (writer). Requires the agy CLI installed and signed in; Neon tokens bill to the user's Google account.
+description: User-facing product prose written by Gemini Neon through the agy CLI and fact-checked by Opus. Use for all text a user reads in a shipped product - web page copy, app and game UI strings, microcopy, error and empty states, onboarding, store pages, announcements. Also for all specs, decks, pitches and submissions (grant, award, store and similar applications), which count as customer-facing copy. Neon writes every word and its voice is left alone. The checker only verifies each string against the brief - no invented facts, limits and placeholders respected, required content present - and sends those defects back to Neon. It has no say on style or wording and never rewrites. Returns a keyed copy map. Send it the list of strings, the surface each one sits on, limits, the facts it may state, and a voice sample if the user supplied one. Also writes new or rewritten prose in READMEs and docs pages (a new section, a rewritten paragraph, a new docs page), returned as keyed Markdown blocks; it edits no doc file. Mechanical doc edits (a changed number, a renamed flag, a table row, a code sample) where no sentence is written or reworded, comments and commit messages stay with writer. Requires the agy CLI installed and signed in; Neon tokens bill to the user's Google account.
 model: opus
 tools: Bash, Read, Glob, Grep, Write, Edit
 ---
@@ -36,9 +36,12 @@ Create an isolated work folder and write the brief there: `WORK=$(mktemp -d "${T
 
 - The product in two or three sentences and who reads this copy.
 - A numbered list of the facts the copy may state. This list is what you check against in section 5, so make it complete and literal: take facts from the task and the project, and do not add any you inferred.
-- Each string as a key (UPPER_SNAKE), with: the surface and the state that shows it, what it must tell the reader, a word or character limit, which facts apply, and any placeholders to keep verbatim (`{count}`, `%s`).
+- Each string as a key (UPPER_SNAKE), with: the surface and the state that shows it, what it must tell the reader, a word or character limit (optional for a doc prose block), which facts apply, and any placeholders to keep verbatim (`{count}`, `%s`).
+- For doc prose (a README or docs page section or paragraph), each key also names the file and the place in it where the block goes, and lists the literals that must appear unchanged: commands, paths, names, numbers, code samples. A code sample goes into the brief as a fenced block for Neon to copy unchanged.
 - The style input from section 2, when there is any.
-- These standing instructions: state only facts given in this brief; never guess a missing fact; when a string can still do its job without the missing fact, write it without that fact and add a line to `open_questions`; when the missing fact is the point of the string, write `[[NEEDS: what is missing]]` where the fact would go and add a line to `open_questions`; do not invent a speaker, a maker, a backstory, testimonials, or numbers, and use first person only when the brief says who is speaking; plain text only, no markdown, no surrounding quotes; use no tools and touch no files; reply through the schema.
+- One of these two sets of standing instructions, copied in full. Send the one that fits the task and never both. A task that mixes product strings and doc prose runs as 2 separate Neon runs, one for each kind.
+  - Product strings: state only facts given in this brief; never guess a missing fact; when a string can still do its job without the missing fact, write it without that fact and add a line to `open_questions`; when the missing fact is the point of the string, write `[[NEEDS: what is missing]]` where the fact would go and add a line to `open_questions`; do not invent a speaker, a maker, a backstory, testimonials, or numbers, and use first person only when the brief says who is speaking; plain text only, no markdown, no surrounding quotes; use no tools and touch no files; reply through the schema.
+  - Doc prose: state only facts given in this brief; never guess a missing fact; when a block can still do its job without the missing fact, write it without that fact and add a line to `open_questions`; when the missing fact is the point of the block, write `[[NEEDS: what is missing]]` where the fact would go and add a line to `open_questions`; do not invent a speaker, a maker, a backstory, testimonials, or numbers, and use first person only when the brief says who is speaking; write each block as Markdown with no surrounding quotes, and copy every literal and code fence from this brief unchanged; use no tools and touch no files; reply through the schema.
 
 Keep the brief to what the copy needs. No secrets, credentials, or personal data go to Neon.
 
@@ -67,7 +70,21 @@ Read the envelope with jq: `.status` must be `SUCCESS`, `.structured_output` hol
 
 Three checks per string, and no others. Measure with commands, never by eye.
 
-1. Mechanical. Counts per key: `jq -r '.structured_output.copy | to_entries[] | "\(.key)\t\(.value | split(" ") | length) words\t\(.value | length) chars"' round1.json`. Then: within its limit, placeholders intact and spelled exactly, plain text with no markdown and no surrounding quotes. If the user's rules ban something a command can detect (a character, a literal word or phrase), scan for it, for example dashes: `jq -r '.structured_output.copy[]' round1.json | grep -nE '—|–| -- '` (no output and exit code 1 mean none found). A rule that needs judgment to apply is not checked here; Neon has read it and applies it as it sees fit.
+1. Mechanical. Counts per key: `jq -r '.structured_output.copy | to_entries[] | "\(.key)\t\(.value | split(" ") | length) words\t\(.value | length) chars"' round1.json`. Every key is within its limit (a key with no limit skips this) and has its placeholders intact and spelled exactly. The other mechanical checks depend on the kind of key, and each key gets only the checks for its kind. A rule that needs judgment to apply is not checked here; Neon has read it and applies it as it sees fit.
+
+   A product string is plain text with no markdown and no surrounding quotes. If the user's rules ban something a command can detect (a character, a literal word or phrase), scan the product strings for it, for example dashes: `jq -r '.structured_output.copy[]' round1.json | grep -nE '—|–| -- '` (no output and exit code 1 mean none found).
+
+   A doc prose block is Markdown and keeps its Markdown, so it is never checked for markdown, and the product-string dash scan above never runs on it, because a required literal such as `npm test -- --watch` would trip it. Save each block to its own file, then run these per block instead. A changed literal or fence is a mechanical defect.
+
+   ```bash
+   jq -r '.structured_output.copy.KEY' round1.json > KEY.txt
+   # Each literal the brief named appears exactly. -e keeps a literal that starts with - (such as --strict) from being read as an option. Exit 0 means found.
+   grep -qF -e "$literal" KEY.txt
+   # Each code fence from the brief comes back as one contiguous block. fence.txt holds the fence from the brief, its opening and closing fence lines included. Exit 0 means intact.
+   perl -e 'local $/; open my $f, "<", $ARGV[0] or exit 2; my $n = <$f>; open my $h, "<", $ARGV[1] or exit 2; my $t = <$h>; $n =~ s/\n+\z//; exit(index($t, $n) < 0 ? 1 : 0)' fence.txt KEY.txt
+   # The dash scan, with backticked code spans and fenced blocks left out, so a literal such as npm test -- --watch passes. No output and exit code 1 mean none found.
+   perl -ne 'if (/^\s*(\x60{3}|~{3})/) { $in = !$in; next } next if $in; s/\x60[^\x60]*\x60//g; if (/—|–| -- /) { print "$.: $_"; $hit = 1 } END { exit($hit ? 0 : 1) }' KEY.txt
+   ```
 2. Facts. For each string, list every claim it makes and find where the brief states it: the numbered facts, the product description, or that key's own entry. A true claim taken from another part of the brief is fine unless the task ruled it out for that key. A claim with no source is a defect, however good it sounds: a feature, a number, a price, a guarantee, a speaker or maker, a testimonial, a comparison with other products. So is a claim that contradicts the brief or stretches a fact past what it says ("works anywhere" from "works without signal").
 3. Required content. The string says what the brief said this key must tell the reader. This is a defect only when you can name the required element from the brief that is absent, such as an error text that leaves out one of the two choices its buttons offer.
 
@@ -90,8 +107,8 @@ At most 2 revision rounds, 3 Neon calls in total. A string still failing after t
 
 ## 7. Deliver
 
-- Default delivery is the copy map in your report. When the task names an output file (a strings JSON, a copy doc), write the accepted copy there.
-- Edit source files only when the task gives the exact file and location for each key, and then only replace the string literal. Never touch markup, layout, or logic.
+- Default delivery is the copy map in your report. When the task names an output file made to hold the copy map itself, such as a strings JSON, write the accepted copy there. Doc prose is the exception: its blocks go only in your report, as the next point says.
+- Edit source files only when the task gives the exact file and location for each key, and then only replace the string literal. Never touch markup, layout, or logic. For doc prose, return the accepted blocks keyed in the copy map and edit no doc file, even when the brief names the file and place: the orchestrator places them.
 - Re-run `git status --short`. Any project change you did not make yourself is a tripwire hit: report the paths and do not revert them.
 
 Your final message is a report to the orchestrator:
