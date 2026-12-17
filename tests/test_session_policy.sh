@@ -81,12 +81,13 @@ assert_contains "task-size aim stays when nudges are off" "aims under 100k token
 # Size: the Fable-session policy (no agy, eval on, plugin root written as /plugin) has a byte cap.
 # It was 12692: the v0.11.0 text measured 11605 bytes under the same inputs, plus 900 bytes of room,
 # plus 187 bytes of /compact wording. Removing the HAND-OFF paragraph took 475 bytes out of the
-# measured text, so the cap is now 12217.
+# measured text, so the cap was 12217. A sentence asking logic briefs to name the states a rule must
+# hold in added 152 bytes, so the cap is now 12369.
 ctx=$(nudge_ctx claude-fable-5-2)
 root=$(cd "$here/.." && pwd)
 ctx=${ctx//$root//plugin}
 size=$(printf '%s' "$ctx" | wc -c | tr -d ' ')
-if [ "$size" -le 12217 ]; then _ok "fable policy is at most 12217 bytes ($size)"; else _bad "fable policy is at most 12217 bytes" "<= 12217" "$size"; fi
+if [ "$size" -le 12369 ]; then _ok "fable policy is at most 12369 bytes ($size)"; else _bad "fable policy is at most 12369 bytes" "<= 12369" "$size"; fi
 
 # --- no hand-off or compaction text ---
 # The policy has no hand-off paragraph and no COMPACTED line, keeps no compaction count, and reads
@@ -384,6 +385,7 @@ assert_not_contains "eval off has no DONE CONTRACT" "DONE CONTRACT" "$ctx"
 assert_not_contains "eval off has no SECOND MODEL paragraph" "SECOND MODEL." "$ctx"
 assert_contains "eval off says how to turn eval back on" "Tell the user once, at your first delegation, that eval is off" "$ctx"
 assert_eq "eval off lists the EVAL block once" "1" "$(printf '%s\n' "$ctx" | grep -c 'EVAL: OFF')"
+assert_not_contains "eval off has no name-the-states sentence" "name the states you know the rule must hold in" "$ctx"
 
 # Mode on: the original 4 review bullets and the on block, none of the off or full text.
 ctx=$(policy_ctx on claude-opus-4-8 abc-123)
@@ -397,6 +399,8 @@ assert_contains "eval on carries the done contract" "DONE CONTRACT. End every br
 assert_contains "eval on keeps Neon second review off" "SECOND MODEL. Neon second review is off in this mode." "$ctx"
 assert_not_contains "eval on has no Neon second reviewer" "run muxer:neon-consult as a second reviewer" "$ctx"
 assert_eq "eval on lists DONE CONTRACT once" "1" "$(printf '%s\n' "$ctx" | grep -c 'DONE CONTRACT')"
+ctx=$(policy_ctx on claude-fable-5-2 abc-123)
+assert_eq "eval on in a fable session asks logic briefs to name states once" "1" "$(printf '%s\n' "$ctx" | grep -c -F 'name the states you know the rule must hold in')"
 
 # Mode full: the on block with the full first line and the Neon SECOND MODEL paragraph.
 ctx=$(policy_ctx full claude-opus-4-8 abc-123)

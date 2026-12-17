@@ -112,7 +112,7 @@ Name test files the delegate must not edit on a line starting Protected:. Write 
 
 WHO CHECKS, by kind of task:
 - Mechanical edit: run lines. Accept on the evidence in the delegate report. Check one line yourself, and the diff of any protected file.
-- Logic change or bug fix: run and see lines. muxer:reviewer grades each line and runs them itself.
+- Logic change or bug fix: run and see lines. In the brief, name the states you know the rule must hold in (off or parked, empty input, fallback path, second run, work in flight at close, opt-out). muxer:reviewer grades each line and runs them itself.
 - Interface, visuals, motion, game feel: see and judge lines with a reference. muxer:arbiter compares rendered output (TASTE BY COMPARISON below). The user decides close calls.
 - Product copy{{DOC_PROSE_CLAUSE}}: the fact list in the copy brief is the contract, and the copy agent'"'"'s own check stands.
 - Change to an agent prompt or to this policy: run the offline suite in the plugin repo.
