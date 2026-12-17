@@ -11,7 +11,7 @@ S="$here/../scripts/session-policy.sh"
 # dir so no test reads the real home, and clear the env vars that override them.
 evalstate=$(mktemp -d)
 export MUXER_CACHE_DIR="$evalstate/cache" MUXER_STATE_DIR="$evalstate/state"
-unset MUXER_EVAL MUXER_REFS_CMD
+unset MUXER_EVAL MUXER_REFS_CMD MUXER_NUDGES MUXER_CONTEXT MUXER_CONTEXT_WARN_TOKENS MUXER_AGENT_WARN_TOKENS
 
 # --- fable session: orchestrator brief, no oracle escalation ---
 out=$(printf '{"model":"claude-fable-5","session_id":"t"}' | "$S")
@@ -35,6 +35,98 @@ assert_contains "opus policy adds the oracle escalation bullet" "muxer:oracle (F
 assert_not_contains "opus policy does not say Fable bills as credits" "credits" "$ctx"
 assert_not_contains "opus policy makes no Max-plan billing claim" "Max" "$ctx"
 assert_not_contains "opus policy omits the never-delegate list" "NEVER DELEGATE" "$ctx"
+
+# --- delegation nudges and the HAND-OFF paragraph ---
+# Fixed inputs: eval mode on, no agy on PATH, a fixed cwd and no CLAUDE_PROJECT_DIR, so the text
+# does not depend on the machine. nudge_ctx MODEL [CWD-JSON-FIELD] prints the additionalContext.
+nl=$'\n'
+nstub=$(mktemp -d)
+ln -s "$(command -v jq)" "$nstub/jq"
+nudge_ctx() {
+  printf '{"model":"%s","session_id":"t"%s}' "$1" "${2-,\"cwd\":\"/tmp/demo\"}" \
+    | env -u CLAUDE_PROJECT_DIR MUXER_EVAL=on PATH="$nstub:/usr/bin:/bin" "$S" \
+    | jq -r '.hookSpecificOutput.additionalContext'
+}
+nudge_scout="when scout can condense them. 3 or more related lookups go in one scout brief, not one by one in the main loop."
+nudge_task="- Never hand off big meaty tasks. A delegated task is one step with one check, touches a few files and aims under 150k tokens of agent context; a multi-step phase becomes several tasks run in sequence. Give explicit acceptance criteria stating how good the result must be. Never delegate ambiguity:"
+nudge_batch="- Batch independent delegations, and independent tool calls, in a single message. Status logging (task lists, progress notes) rides in the same message as the next action, never in a turn of its own. Subagent reports are your source of truth - do not redo their reading."
+nudge_taste="never Sonnet/Haiku regardless of cost hints. Verify it at the TOP tier from actual rendered output (screenshots, recordings) - code review and headless probes cannot judge whether it looks right. Ask the capturing agent for one contact sheet per phase and send it to muxer:arbiter, so the verdict and the pixels stay out of the main loop. Open a full-size frame only for what arbiter flags or for a detail check (text rendering, alignment).${nl}- Escalation ladder:"
+nudge_verify="VERIFYING taste-critical output (send one contact sheet per phase to muxer:arbiter - same model, so quality holds and the pixels stay out of your context; open a full-size frame yourself only for what arbiter flags), final integration"
+nudge_handoff="do not redo their reading.${nl}${nl}HAND-OFF. When main context passes 200k tokens, stop at the next phase boundary, write ~/.claude/evidence/demo/handoff.md (state, decisions made, next steps, open questions, files in play) and ask the user to restart the session from it. A muxer note tells you when the line is crossed.${nl}${nl}EVAL (mode: on"
+for model in claude-fable-5-2 claude-opus-4-8; do
+  ctx=$(nudge_ctx "$model")
+  assert_contains "$model policy batches related lookups into one scout brief" "$nudge_scout" "$ctx"
+  assert_contains "$model policy sizes a delegated task as one step with one check" "$nudge_task" "$ctx"
+  assert_contains "$model policy batches tool calls and status logging" "$nudge_batch" "$ctx"
+  assert_contains "$model policy verifies taste from a contact sheet per phase" "$nudge_taste" "$ctx"
+  assert_contains "$model policy puts HAND-OFF right after the delegation contract" "$nudge_handoff" "$ctx"
+  assert_not_contains "$model policy drops the old task-scope sentence" "Scope every delegated task to a few files" "$ctx"
+  assert_not_contains "$model policy drops the old view-it-yourself advice" "view the rendered result yourself" "$ctx"
+  assert_not_contains "$model policy drops the old arbiter eyeball sentence" "affordable way to get that top-tier eyeball" "$ctx"
+  assert_eq "$model policy lists HAND-OFF once" "1" "$(printf '%s\n' "$ctx" | grep -c '^HAND-OFF\. ')"
+done
+assert_contains "fable policy sends one contact sheet per phase to arbiter" "$nudge_verify" "$(nudge_ctx claude-fable-5-2)"
+
+# The hand-off path: CLAUDE_PROJECT_DIR first, then the cwd of the hook input, then a placeholder.
+ctx=$(nudge_ctx claude-fable-5-2)
+assert_contains "hand-off path uses the cwd basename" "~/.claude/evidence/demo/handoff.md" "$ctx"
+ctx=$(nudge_ctx claude-opus-4-8 ',"cwd":"/tmp/demo/"')
+assert_contains "hand-off path ignores a trailing slash on cwd" "~/.claude/evidence/demo/handoff.md" "$ctx"
+ctx=$(printf '{"model":"claude-fable-5-2","session_id":"t","cwd":"/tmp/demo"}' | CLAUDE_PROJECT_DIR=/x/other MUXER_EVAL=on PATH="$nstub:/usr/bin:/bin" "$S" | jq -r '.hookSpecificOutput.additionalContext')
+assert_contains "hand-off path prefers CLAUDE_PROJECT_DIR" "~/.claude/evidence/other/handoff.md" "$ctx"
+assert_not_contains "hand-off path ignores cwd when CLAUDE_PROJECT_DIR is set" "evidence/demo/" "$ctx"
+ctx=$(nudge_ctx claude-fable-5-2 '')
+assert_contains "hand-off path without a project names a placeholder" "write ~/.claude/evidence/<project>/handoff.md (state" "$ctx"
+ctx=$(nudge_ctx claude-fable-5-2 ',"cwd":"/"')
+assert_contains "hand-off path for cwd / names a placeholder" "~/.claude/evidence/<project>/handoff.md" "$ctx"
+
+# The sizes in the policy follow the hook thresholds: MUXER_CONTEXT_WARN_TOKENS for the HAND-OFF
+# line (report-cost.sh) and MUXER_AGENT_WARN_TOKENS for the task-size aim (nudge-agent-size.sh).
+# A value that is not a whole number above 0 falls back to the hook default.
+ctx=$(MUXER_CONTEXT_WARN_TOKENS=120000 nudge_ctx claude-fable-5-2)
+assert_contains "HAND-OFF names MUXER_CONTEXT_WARN_TOKENS=120000 as 120k" "When main context passes 120k tokens, stop" "$ctx"
+assert_not_contains "HAND-OFF drops the default size when the threshold is set" "passes 200k tokens" "$ctx"
+for v in abc 0; do
+  ctx=$(MUXER_CONTEXT_WARN_TOKENS=$v nudge_ctx claude-opus-4-8)
+  assert_contains "HAND-OFF falls back to 200k for MUXER_CONTEXT_WARN_TOKENS=$v" "When main context passes 200k tokens, stop" "$ctx"
+done
+ctx=$(MUXER_AGENT_WARN_TOKENS=100000 nudge_ctx claude-fable-5-2)
+assert_contains "task-size aim names MUXER_AGENT_WARN_TOKENS=100000 as 100k" "touches a few files and aims under 100k tokens of agent context;" "$ctx"
+assert_not_contains "task-size aim drops the default size when the threshold is set" "aims under 150k tokens" "$ctx"
+ctx=$(MUXER_AGENT_WARN_TOKENS=abc nudge_ctx claude-opus-4-8)
+assert_contains "task-size aim falls back to 150k for MUXER_AGENT_WARN_TOKENS=abc" "touches a few files and aims under 150k tokens of agent context;" "$ctx"
+ctx=$(MUXER_AGENT_WARN_TOKENS=100000 MUXER_NUDGES=off nudge_ctx claude-opus-4-8)
+assert_contains "task-size aim stays when nudges are off" "aims under 100k tokens of agent context;" "$ctx"
+
+# The note sentence is a promise of the report-cost.sh context note, so it goes when that note is
+# off: MUXER_CONTEXT=off, MUXER_NUDGES=off, or nudges.off in the cache dir. The rest stays.
+handoff_rest="do not redo their reading.${nl}${nl}HAND-OFF. When main context passes 200k tokens, stop at the next phase boundary, write ~/.claude/evidence/demo/handoff.md (state, decisions made, next steps, open questions, files in play) and ask the user to restart the session from it.${nl}${nl}EVAL (mode: on"
+handoff_note="A muxer note tells you when the line is crossed."
+ctx=$(nudge_ctx claude-fable-5-2)
+assert_contains "HAND-OFF promises the note when nudges are on" "$handoff_note" "$ctx"
+ctx=$(MUXER_CONTEXT=off nudge_ctx claude-fable-5-2)
+assert_contains "MUXER_CONTEXT=off keeps the rest of HAND-OFF" "$handoff_rest" "$ctx"
+assert_not_contains "MUXER_CONTEXT=off drops the note sentence" "$handoff_note" "$ctx"
+ctx=$(MUXER_NUDGES=off nudge_ctx claude-opus-4-8)
+assert_contains "MUXER_NUDGES=off keeps the rest of HAND-OFF" "$handoff_rest" "$ctx"
+assert_not_contains "MUXER_NUDGES=off drops the note sentence" "$handoff_note" "$ctx"
+mkdir -p "$MUXER_CACHE_DIR"
+: > "$MUXER_CACHE_DIR/nudges.off"
+ctx=$(nudge_ctx claude-fable-5-2)
+assert_contains "nudges.off keeps the rest of HAND-OFF" "$handoff_rest" "$ctx"
+assert_not_contains "nudges.off drops the note sentence" "$handoff_note" "$ctx"
+rm -f "$MUXER_CACHE_DIR/nudges.off"
+ctx=$(MUXER_CONTEXT=on nudge_ctx claude-fable-5-2)
+assert_contains "MUXER_CONTEXT=on keeps the note sentence" "$handoff_note" "$ctx"
+
+# Size: the Fable-session policy (no agy, eval on, plugin root written as /plugin) stays within
+# 900 bytes of the v0.11.0 text, which measured 11605 bytes under the same inputs.
+ctx=$(nudge_ctx claude-fable-5-2)
+root=$(cd "$here/.." && pwd)
+ctx=${ctx//$root//plugin}
+size=$(printf '%s' "$ctx" | wc -c | tr -d ' ')
+if [ "$size" -le 12505 ]; then _ok "fable policy is at most 12505 bytes ($size)"; else _bad "fable policy is at most 12505 bytes" "<= 12505" "$size"; fi
+rm -rf "$nstub"
 
 # --- product copy: muxer:neon needs its registered agent file and the agy CLI on PATH;
 # --- otherwise muxer:copywriter gets the bullet. At most one of the two is listed.
@@ -155,10 +247,12 @@ policy_out() {
   printf '%s' "$input" | MUXER_EVAL="$1" PATH="$WITH" "$ESB"
 }
 policy_ctx() { policy_out "$@" | jq -r '.hookSpecificOutput.additionalContext'; }
-# The EVAL block inside a policy: between the last DELEGATION CONTRACT bullet and COST PREVIEW.
+# The EVAL block inside a policy: between the HAND-OFF paragraph that follows the last DELEGATION
+# CONTRACT bullet and COST PREVIEW.
 eval_block() {
   local nl=$'\n' b
-  b="${1#*do not redo their reading.${nl}${nl}}"
+  b="${1#*do not redo their reading.${nl}${nl}HAND-OFF. }"
+  b="${b#*when the line is crossed.${nl}${nl}}"
   printf '%s' "${b%%${nl}${nl}COST PREVIEW*}"
 }
 
@@ -175,6 +269,7 @@ for model in claude-fable-5-2 claude-opus-4-8; do
       full) first="EVAL (mode: full, source: env). Delegated work is judged" ;;
     esac
     assert_eq "eval $mode on $model puts its block after the contract and before COST PREVIEW" "$first" "${blk:0:${#first}}"
+    assert_contains "eval $mode on $model puts HAND-OFF between the contract and the EVAL block" "do not redo their reading.${nl}${nl}HAND-OFF. When main context passes 200k tokens" "$ctx"
   done
 done
 

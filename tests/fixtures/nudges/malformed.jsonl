@@ -1,0 +1,6 @@
+ype":"assistant","message":{"model":"claude-fable-5-2","usage":{"input_tokens":5
+
+<<< garbage line >>>
+42
+{"type":"user","timestamp":"2026-12-01T00:00:00.000Z","message":{"role":"user","content":"hello"}}
+{"type":"assistant","timestamp":"2026-12-01T00:00:05.000Z","message":{"model":"claude-fable-5-2","usage":{"input_tokens":1000,"cache_read_inp

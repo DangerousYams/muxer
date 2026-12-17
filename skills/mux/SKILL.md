@@ -62,10 +62,12 @@ The session policy carries a paragraph headed CHANGING EVAL MODE with the exact 
 
 | Model | Input | Output |
 |---|---|---|
-| Fable 5 | $10 | $50 |
-| Opus 4.8 | $5 | $25 |
-| Sonnet 5 | $3 | $15 |
-| Haiku 4.5 | $1 | $5 |
+| Fable 5.2 | $8 | $40 |
+| Opus 5.5 | $4 | $20 |
+| Sonnet 5.5 | $2 | $10 |
+| Haiku 5.5 | $0.10 | $0.50 |
+
+Haiku 5.5 costs $0.50 in and $2.50 out on requests over 100,000 prompt tokens. Cache reads have their own price per model. The full table, with the date it was last checked, is in `scripts/prices.jq`.
 
 Key economics: subagents run in their own context and bill at their own model's rate. The orchestrator pays its own rate only for the tokens that pass through the main loop — its plans, the delegate reports it reads, and its own prose. So the cost lever is keeping the main loop lean, not just picking cheap subagents.
 

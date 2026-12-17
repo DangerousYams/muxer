@@ -31,12 +31,12 @@ These are Anthropic's API list prices per 1M tokens:
 
 | Model | List price per 1M tokens (in/out) |
 |---|---|
-| Fable | $10/$50 |
-| Opus | $5/$25 |
-| Sonnet | $3/$15 |
-| Haiku | $1/$5 |
+| Fable | $8/$40 |
+| Opus | $4/$20 |
+| Sonnet | $2/$10 |
+| Haiku | $0.10/$0.50 up to 100,000 prompt tokens, $0.50/$2.50 above |
 
-Fable is the most expensive model at 2x Opus per token ($10/$50 against $5/$25), so at list prices moving tokens off Fable brings an Opus token to 50% of Fable's cost, with Sonnet at 30% and Haiku at 10%. Work routed to Codex or Gemini leaves the Anthropic bill altogether, and the same applies to the Gemini Neon generation step of `muxer:neon` (its Opus verification pass still bills on Anthropic).
+Fable is the most expensive model at 2x Opus per token ($8/$40 against $4/$20), so at list prices moving tokens off Fable brings an Opus token to 50% of Fable's cost and a Sonnet token to 25%. A Haiku token costs 1.25% of Fable's up to 100,000 prompt tokens and 6.25% above that. Work routed to Codex or Gemini leaves the Anthropic bill altogether, and the same applies to the Gemini Neon generation step of `muxer:neon` (its Opus verification pass still bills on Anthropic).
 
 Subagents run in their own context windows and bill at their own model's rate. The orchestrator pays its session rate only for what enters the main loop: its plans and replies to you, plus the reports delegates send back. To keep main-loop spend low, the orchestrator has to both delegate work and avoid reading raw material directly. `muxer:scout` handles that by condensing something like 50k tokens of logs into a 300-word report before anything reaches the Fable loop. `muxer:reviewer` applies the same idea to review, reading diffs on Opus so the main loop does not re-read them at premium rates.
 
@@ -199,7 +199,7 @@ A project silences a judged finding in `.claude/prompt-lint.allow`. Each line is
 
 `muxer:arbiter` runs the same Fable model as `muxer:oracle`, paired with `effort: low` in its frontmatter (a field agent definitions support alongside `model:`). The `effort` setting scales how many thinking tokens the model spends while leaving per-token rates unchanged, so a low-effort Fable call costs a fraction of a full `muxer:oracle` consultation and keeps Fable's judgment. On verdict-shaped questions, such as checking whether a UI matches a theme or whether a plan is sound, low-effort Fable tends to beat Opus, which uses far more thinking tokens to reach a worse call.
 
-Fable input still costs double Opus input ($10 vs $5 per 1M tokens), so `muxer:arbiter` should receive a condensed question instead of a pile of files.
+Fable input still costs double Opus input ($8 vs $4 per 1M tokens), so `muxer:arbiter` should receive a condensed question instead of a pile of files.
 
 ### muxer:copywriter
 
@@ -243,7 +243,7 @@ An xhigh run takes roughly 5 to 15 minutes. Neon tokens bill to your Google acco
 
 Before starting any sizable multiplexed task, the injected policy instructs the orchestrator to print a single-line estimate with a rough list-price dollar range for the whole task, stating both which tiers will do what and how much of that total is Fable. That estimate is labeled as a guess, since no hook can know a task's size before the work runs.
 
-After work finishes, a `Stop` hook runs `scripts/report-cost.sh` with no argument to compute the receipt. It parses the session transcript along with every subagent transcript and deduplicates rows that Claude Code writes repeatedly while streaming. Each turn is then priced at API list rates with cache multipliers applied (cache reads at 0.1x the input rate, 5-minute cache writes at 1.25x, and 1-hour cache writes at 2x). The hook prints one line breaking actual spend down by model against the counterfactual where each delegated turn ran on the main-loop model in use at that moment. A session that switches models partway through therefore keeps a consistent running total. It stays silent until savings accumulated since its last report cross `MUXER_REPORT_MIN_USD` (default `$0.25`), so small turns do not clutter the output.
+When work finishes, a `Stop` hook runs `scripts/report-cost.sh` with no argument to calculate the receipt. The script reads the session transcript together with every subagent transcript, deduplicating rows that Claude Code rewrites while streaming. Each turn is priced at API list rates with cache rates applied, using the input, output, and cache-read prices per model in `scripts/prices.jq` (checked against the Anthropic pricing page on 2026-12-17). A 5-minute cache write costs 1.25x the input rate, and a 1-hour cache write costs 2x. Cache reads use an explicit per-model price (for example, $0.20 per 1M tokens on Fable and Opus) instead of a fixed fraction of input. Versions before 0.12.0 kept a single flat table per model family and charged 0.1x the input rate for cache reads, which overstated cost on current models. The hook prints a single line that breaks actual spend down by model and compares it against a counterfactual where every delegated turn ran on the main-loop model active at that moment, so switching models partway through a session keeps a consistent running total. It stays silent until savings accumulated since the last report reach `MUXER_REPORT_MIN_USD` (default `$0.25`), keeping small turns from cluttering the output.
 
 ```
 muxer: this stretch cost ~$1.25 (opus $0.58 + haiku $0.68) vs ~$3.95 all-opus. Saved ~$2.70 (68%).
@@ -252,6 +252,56 @@ muxer: this stretch cost ~$1.25 (opus $0.58 + haiku $0.68) vs ~$3.95 all-opus. S
 The same script runs as a `SessionStart` hook with the argument `baseline`, snapshotting the transcript's running totals whenever a session starts, resumes, or clears. Without that baseline, the first report of a resumed session would bill the transcript's entire history to "this stretch", which can add up to hundreds of dollars in a long-lived session. If the baseline is missing, the first `Stop` call sets it silently without printing a report.
 
 The receipt has 2 blind spots. Work run through `muxer:codex` or `muxer:gemini` bills externally and never appears in Claude Code transcripts, so it is absent here; the same applies to the Neon half of `muxer:neon` and of `muxer:neon-consult`, while their Opus checkers are counted. In addition, the un-muxed counterfactual is approximate because a single-model run would not have paid for subagents re-reading context. Every figure is a rough estimate at list prices and does not reflect an invoice.
+
+## Context and hand-off nudges
+
+Version 0.12.0 adds 4 nudges and a status line script. Each nudge is a brief note that a hook injects for the model or displays to you once a threshold is crossed. Every script exits quietly on any error, so a broken hook cannot block a session. These hooks were tested on Claude Code 2.1.351 and require the `PostToolBatch` hook event. The environment variables for the nudges and status line are listed under Configuration.
+
+To turn all 4 nudges off, set `MUXER_NUDGES=off` or create `~/.cache/muxer/nudges.off`. Creating the file also takes effect in sessions that are already running, which an environment variable cannot do.
+
+### Lookup chain nudge
+
+`scripts/nudge-batch.sh` runs on the `PostToolBatch` event in the main session only. A lookup turn is a model turn whose tool calls are `Bash`, `Read`, `Grep`, or `Glob` (neutral task and tool-search tools neither count toward the streak nor reset it), and parallel calls in a single message count as one turn. After 4 lookup turns in a row, and again every 4 after that, the model receives a note telling it to put the remaining lookups into a single `muxer:scout` or `muxer:runner` brief, or to batch independent calls into one message. Calling any other tool resets the count, and a new prompt resets it too.
+
+### Agent size note
+
+When a subagent finishes, `scripts/nudge-agent-size.sh` runs on the `SubagentStop` event and reads the subagent's transcript to find its peak context size, measured as the highest sum of input tokens plus cache-read and cache-write tokens on a single model request. At 150,000 tokens or more, it queues a note for the orchestrator naming the agent type, its task description when available, and the peak size, and asking for smaller tasks. At 250,000 tokens or more, the wording is firmer. Each agent produces at most one note.
+
+### Resume guard
+
+On the `UserPromptSubmit` event, `scripts/nudge-prompt.sh` checks whether the last model response is at least 60 minutes old and the session holds at least 150,000 tokens. Once both thresholds are met, the prompt cache has expired and the next turn must cache the entire context again. The guard blocks the prompt once and shows the idle time, the context size, the estimated list-price cost of caching it again, and whether a hand-off file exists. Sending the prompt again lets the session continue.
+
+Blocking applies only to prompts typed in an interactive terminal session. Slash commands, subagent hand-backs, task notifications, empty prompts, headless (`claude -p`) sessions, and sessions with an active scheduled task or loop are never blocked. Those cases get a one-line warning instead, except slash commands, which the guard ignores. The `Stop` hook records the count of active scheduled tasks at the end of each turn; when that count has not been recorded, the guard warns instead of blocking.
+
+The 60-minute default matches the 1-hour prompt cache, which Claude Code requests only on a Claude subscription within the plan's included usage. When a session runs on an API key, a cloud provider, or usage credits past the plan's limit, the main conversation uses a 5-minute cache unless `promptCacheTtl` is set to `1h`. Set `MUXER_IDLE_MIN=5` for those sessions.
+
+### Context in the Stop report
+
+The cost line printed by `scripts/report-cost.sh` now ends with the main session's context size, for example `Main context: 212k.` When the main context first reaches 200,000 tokens, and at every additional 50,000 tokens after that, you see a reminder to have the session write the hand-off file and restart, and the model receives a matching note. After a compact or clear, the reminder can fire again if context grows back to those thresholds.
+
+### Hand-off file
+
+The hand-off file is `~/.claude/evidence/<project>/handoff.md`, where `<project>` is the folder name of the project directory. The session policy instructs the orchestrator to write the current state, decisions made, next steps, open questions, and files in play to that file, and to ask you to restart from it.
+
+### Status line
+
+`scripts/statusline.sh` prints a single status line, for example:
+
+```
+Fable 5.2 | ctx 212k | $12.35 | 7d 41%
+```
+
+The segments show the model, the context tokens, the session cost, and the 7-day usage percent. The context segment turns amber at 200,000 tokens and red at 300,000. When Claude Code does not supply the 7-day figure, that segment is omitted. The plugin does not enable the status line on its own. To enable it, add this entry to `~/.claude/settings.json` using the real path to the plugin folder:
+
+```json
+{ "statusLine": { "type": "command", "command": "/path/to/muxer/scripts/statusline.sh" } }
+```
+
+Adding `"refreshInterval": 30` inside `statusLine` keeps the display current while a session waits on background agents.
+
+### State on disk
+
+The nudges store small per-session files in `~/.cache/muxer` (or `$MUXER_CACHE_DIR`), named by session id with the suffixes `.chain`, `.notes`, `.sized`, `.resume`, `.crons`, and `.ctxb`.
 
 ## Installation
 
@@ -288,13 +338,32 @@ npm install -g @google/gemini-cli # then run `gemini` once to sign in
 
 - `MUXER_GUARD=off`: turns off the PreToolUse default-model guard.
 - `MUXER_BUILTIN_AGENT_MODEL=<alias>`: changes the model alias that the guard injects (default `opus`).
-- `MUXER_REPORT=off`: silences the after-task cost line.
+- `MUXER_REPORT=off`: disables the after-task cost line while leaving the context reminder active (see the nudges section).
 - `MUXER_REPORT=always`: prints the cost line after every turn that spent anything.
 - `MUXER_REPORT_MIN_USD=<n>`: sets the savings threshold for the cost line (default `0.25`).
 - `MUXER_EVAL=off|on|full`: forces the eval mode. It outranks the per-session and saved settings.
 - `MUXER_EVAL_HOOKS=block|remind|off`: how the eval hooks act. `block` is the default. `remind` lets a builder brief with no contract through with a reminder and skips the report check. `off` disables both checks.
 - `MUXER_PROMPT_LINT=remind|block|off`: how the prompt lint acts. `remind` is the default. `block` denies a subagent call whose brief has a finding. `off` turns off the brief hook and the session-start line.
 - `MUXER_PROMPT_LINT_RULES=<ids>|all`: the rules the brief hook runs, comma-separated. The default is `booster,verification-ritual,reasoning-scaffold,intermediate-review`.
+- `MUXER_NUDGES=off`: disables all 4 nudges. Creating `~/.cache/muxer/nudges.off` does the same and also takes effect in sessions that are already running.
+- `MUXER_CHAIN=off`: disables the lookup chain nudge.
+- `MUXER_CHAIN_WARN=<n>`: consecutive lookup turns before the nudge fires, and the interval at which it repeats (default `4`).
+- `MUXER_CHAIN_TOOLS=<names>`: tool names that count a turn as a lookup turn (default `Bash|Read|Grep|Glob`).
+- `MUXER_CHAIN_NEUTRAL=<names>`: tool names that neither increment nor reset the lookup chain (default `TodoWrite|TaskCreate|TaskUpdate|TaskGet|TaskList|ToolSearch`).
+- `MUXER_AGENT_SIZE=off`: disables the agent size note.
+- `MUXER_AGENT_WARN_TOKENS=<n>`: peak subagent context at which the agent size note fires (default `150000`). The session policy quotes the same figure as the target size to stay under when cutting tasks.
+- `MUXER_AGENT_HARD_TOKENS=<n>`: peak subagent context at which the agent size note switches to firmer wording (default `250000`).
+- `MUXER_RESUME=off`: disables the resume guard.
+- `MUXER_IDLE_MIN=<n>`: minutes since the last model response before the prompt cache counts as expired (default `60`). Claude Code requests the 1-hour cache only on a Claude subscription within the plan's included usage; on an API key, a cloud provider, or usage credits past the plan's limit, the main conversation uses a 5-minute cache unless `promptCacheTtl` is set to `1h`, so set `MUXER_IDLE_MIN=5` there.
+- `MUXER_RESUME_WARN_TOKENS=<n>`: session context size at which the resume guard triggers (default `150000`).
+- `MUXER_RESUME_ENTRYPOINTS=<values>`: values of `CLAUDE_CODE_ENTRYPOINT` treated as interactive sessions (default `cli`).
+- `MUXER_RESUME_MACHINE_RE=<pattern>`: pattern matching prompts not typed by a person; the guard never blocks a match.
+- `MUXER_CONTEXT=off`: disables the context reminder in the Stop report.
+- `MUXER_CONTEXT_WARN_TOKENS=<n>`: main context size at which the reminder first fires (default `200000`). The hand-off rule in the session policy quotes the same figure.
+- `MUXER_CONTEXT_STEP_TOKENS=<n>`: additional context growth between repeat reminders (default `50000`).
+- `MUXER_STATUS_AMBER_TOKENS=<n>`: context size at which the status line's context segment turns amber (default `200000`).
+- `MUXER_STATUS_RED_TOKENS=<n>`: context size at which the status line's context segment turns red (default `300000`).
+- `NO_COLOR=<any value>`: disables colour in the status line.
 - `MUXER_REFS_CMD=<path>`: a reference library command. When set, the orchestrator is told to run `<path> find QUERY --kind KIND --limit 3` to get reference images for visual comparisons.
 
 Inside a session, `/mux` shows the routing table along with the cost model and session economics. `/mux eval` shows or sets the eval mode, and `/mux failures` summarises the failure log.

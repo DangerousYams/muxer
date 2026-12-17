@@ -82,7 +82,7 @@ unreviewed_count() {
 
 verify_bullets_on='- Monitor, do not trust: completed work goes through muxer:reviewer (or equivalent evidence) against the acceptance criteria before you accept it. Spot-check the crux yourself.
 - The verifier must never be a cheaper tier than the builder it judges - a low-taste model cannot catch a high-taste failure.
-- TASTE-CRITICAL WORK (UI, CSS, visual fidelity, theme match, game feel, audio feel): implement at Opus tier or above, never Sonnet/Haiku regardless of cost hints. Verify it at the TOP tier by looking at actual rendered output (screenshots, recordings) - code review and headless probes cannot judge whether it looks right. muxer:arbiter is the affordable way to get that top-tier eyeball without the verdict passing through the main loop.
+- TASTE-CRITICAL WORK (UI, CSS, visual fidelity, theme match, game feel, audio feel): implement at Opus tier or above, never Sonnet/Haiku regardless of cost hints. Verify it at the TOP tier from actual rendered output (screenshots, recordings) - code review and headless probes cannot judge whether it looks right. Ask the capturing agent for one contact sheet per phase and send it to muxer:arbiter, so the verdict and the pixels stay out of the main loop. Open a full-size frame only for what arbiter flags or for a detail check (text rendering, alignment).
 - Escalation ladder: if a task fails review twice at one tier, redo it one tier up (sonnet -> opus -> fable-tier) with a fresh brief. Do not re-prompt the same model a third time. Never accept a below-bar result because escalating costs more.'
 
 verify_bullets_off='- EVAL IS OFF (see EVAL below): accept completed work on the evidence in the delegate report. Do not send it to muxer:reviewer or muxer:arbiter unless the user asks.
@@ -192,9 +192,45 @@ fi
 
 command -v jq >/dev/null 2>&1 || exit 0
 input=$(cat 2>/dev/null || true)
-model=$(printf '%s' "$input" | jq -r '.model // ""' 2>/dev/null || true)
-session_id=$(printf '%s' "$input" | jq -r '.session_id // "" | tostring' 2>/dev/null || true)
+# One jq pass, one field per line: the model, the session id, and the project name for the hand-off
+# path (basename of CLAUDE_PROJECT_DIR when set, else of the input cwd). Newlines inside a field
+# become spaces so the lines stay aligned; invalid input leaves all 3 empty.
+fields=$(printf '%s' "$input" | jq -r '
+  (.model // "" | tostring),
+  (.session_id // "" | tostring),
+  ((env.CLAUDE_PROJECT_DIR // "") as $dir
+    | (if $dir != "" then $dir else (.cwd // "" | tostring) end)
+    | sub("/+$"; "") | split("/") | last // "")
+  | gsub("\n"; " ")' 2>/dev/null || true)
+{ IFS= read -r model; IFS= read -r session_id; IFS= read -r project_name; } <<EOF
+$fields
+EOF
 valid_session "$session_id" || session_id=""
+# The leading ~ stays literal: the text names the path, the shell never expands it here.
+handoff_path="~/.claude/evidence/${project_name:-<project>}/handoff.md"
+
+# Sizes named in the policy come from the thresholds the nudge hooks read, written the way
+# nudge_k in nudge-lib.sh writes them (150000 gives 150k). A value that is not a whole number
+# above 0, or has more than 15 digits, falls back to the hook default.
+size_k() { # VALUE DEFAULT
+  local n="$2"
+  case "${1:-}" in
+    ''|*[!0-9]*) ;;
+    *) [ "${#1}" -le 15 ] && [ "$((10#$1))" -gt 0 ] && n=$((10#$1)) ;;
+  esac
+  printf '%sk' $(( (n + 500) / 1000 ))
+}
+context_k=$(size_k "${MUXER_CONTEXT_WARN_TOKENS:-}" 200000)
+agent_k=$(size_k "${MUXER_AGENT_WARN_TOKENS:-}" 150000)
+# The HAND-OFF line promises the context note from report-cost.sh only while that note is on.
+# Its off switches, as nudge_off MUXER_CONTEXT reads them in nudge-lib.sh.
+handoff_note=" A muxer note tells you when the line is crossed."
+nudge_cache="${MUXER_CACHE_DIR:-}"
+[ -n "$nudge_cache" ] || { [ -n "${HOME:-}" ] && nudge_cache="${HOME}/.cache/muxer"; }
+if [ "${MUXER_NUDGES:-}" = "off" ] || [ "${MUXER_CONTEXT:-}" = "off" ] \
+  || { [ -n "$nudge_cache" ] && [ -e "$nudge_cache/nudges.off" ]; }; then
+  handoff_note=""
+fi
 
 resolve_eval_mode "$session_id"
 eval_text=$(fill_eval_text "$eval_mode" "$eval_source" "$session_id")
@@ -231,7 +267,7 @@ fi
 common_policy='MUXER ROUTING POLICY (plugin: muxer). PRIME RULE: quality is the constraint, cost is optimized within it. Route each task to the cheapest model that can do it TO FULL QUALITY - and when unsure which tier suffices, route UP a tier. Substandard delegate output defeats the purpose: rework costs more than the tokens saved. Savings come from routing genuinely simple work down, never from stretching cheap models past their reliability.
 
 Delegates:
-- muxer:scout (Haiku): ALL exploration, file-finding, reading and summarizing logs/docs/code. Never read large files or logs in the main loop when scout can condense them.
+- muxer:scout (Haiku): ALL exploration, file-finding, reading and summarizing logs/docs/code. Never read large files or logs in the main loop when scout can condense them. 3 or more related lookups go in one scout brief, not one by one in the main loop.
 - muxer:runner (Haiku): fire builds, test suites, dev servers, and other commands; returns a condensed verdict plus the error lines that matter. Never run builds or read raw command output in the main loop when runner can condense them; failures needing diagnosis go to builder afterwards.
 - muxer:builder (Opus): default for implementing and debugging code.
 - muxer:writer (Sonnet): READMEs, comments, commit messages, boilerplate, config, mechanical low-risk edits only. Never UI, CSS, product copy, specs, decks, pitches, submissions, or anything the user will see and judge aesthetically.
@@ -242,11 +278,13 @@ Delegates:
 - muxer:codex / muxer:gemini: external CLIs (OpenAI Codex, Google Gemini) - delegated work costs zero Anthropic tokens. Bulk parallel work or second opinions.'"${neon_line}${copywriter_line}${neon_consult_line}"'
 
 DELEGATION CONTRACT (violating this is how delegation fails):
-- Never hand off big meaty tasks. Scope every delegated task to a few files with explicit acceptance criteria stating how good the result must be. Never delegate ambiguity: resolve design decisions yourself first, or the delegate will resolve them wrong.
+- Never hand off big meaty tasks. A delegated task is one step with one check, touches a few files and aims under '"${agent_k}"' tokens of agent context; a multi-step phase becomes several tasks run in sequence. Give explicit acceptance criteria stating how good the result must be. Never delegate ambiguity: resolve design decisions yourself first, or the delegate will resolve them wrong.
 - Briefs must be self-contained: conventions to follow, decisions already made, an exemplar to imitate when one exists. Orchestrator tokens spent on decomposition, briefs, and judging reports are the high-leverage spend. Savings come from not typing and not reading, never from not thinking.
 - For repetitive multi-part work (ports, migrations, wide refactors): build ONE exemplar first at the strongest suitable tier, get it verified and accepted, then fan out delegates to replicate the pattern. Pattern-replication is where cheaper models are reliable; pattern-invention is where they fail.
 '"${verify_bullets}"'
-- Batch independent delegations in a single message. Subagent reports are your source of truth - do not redo their reading.'"
+- Batch independent delegations, and independent tool calls, in a single message. Status logging (task lists, progress notes) rides in the same message as the next action, never in a turn of its own. Subagent reports are your source of truth - do not redo their reading.
+
+HAND-OFF. When main context passes '"${context_k}"' tokens, stop at the next phase boundary, write '"${handoff_path}"' (state, decisions made, next steps, open questions, files in play) and ask the user to restart the session from it.'"${handoff_note}
 
 ${eval_text}"'
 
@@ -256,7 +294,7 @@ case "$model" in
   *fable*)
     policy="This session runs on Fable, the most expensive model per token (2x Opus at list price). You are the orchestrator: plan, delegate, integrate, review. Keep the main loop lean, but never at the price of output quality.
 ${common_policy}
-NEVER DELEGATE below this loop: task decomposition, cross-cutting architecture, creative and visual direction (game feel, animation timing, visual polish), exemplars that delegates will replicate, judging delegate reports, VERIFYING taste-critical output (view the rendered result yourself, or hand the screenshot to muxer:arbiter - same model, so quality holds and the pixels stay out of your context), final integration, and anything the user explicitly wants at Fable quality. Doing these yourself IS the cost-optimal move; delegating them produces rework that costs more than the tokens saved."
+NEVER DELEGATE below this loop: task decomposition, cross-cutting architecture, creative and visual direction (game feel, animation timing, visual polish), exemplars that delegates will replicate, judging delegate reports, VERIFYING taste-critical output (send one contact sheet per phase to muxer:arbiter - same model, so quality holds and the pixels stay out of your context; open a full-size frame yourself only for what arbiter flags), final integration, and anything the user explicitly wants at Fable quality. Doing these yourself IS the cost-optimal move; delegating them produces rework that costs more than the tokens saved."
     ;;
   *)
     policy="${common_policy}
