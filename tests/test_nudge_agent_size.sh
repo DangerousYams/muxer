@@ -21,7 +21,7 @@ unset MUXER_NUDGES MUXER_AGENT_SIZE MUXER_AGENT_WARN_TOKENS MUXER_AGENT_HARD_TOK
 export HOME="$tmp/home"; mkdir -p "$HOME"
 
 FIRM="Split work like this into 2 or more tasks before you delegate again."
-NORMAL="Cut the next task smaller: one step, one check."
+NORMAL="Keep the next task to one outcome. If this one held several, split them into separate tasks."
 
 # A fresh, empty cache dir for one case.
 fresh() { MUXER_CACHE_DIR=$(mktemp -d "$tmp/cache.XXXXXX"); export MUXER_CACHE_DIR; }
@@ -82,7 +82,7 @@ run "$(stdin_for s1 a1 muxer:builder "$F/agent-big.jsonl")"
 quiet "agent-big"
 assert_eq "agent-big: one note" "1" "$(count)"
 assert_eq "agent-big: firm wording" \
-  "muxer: muxer:builder 'Port the importer' peaked at 364k tokens, far over the 150k target. $FIRM" \
+  "muxer: muxer:builder 'Port the importer' peaked at 364k tokens, far over the 200k target. $FIRM" \
   "$(notes)"
 assert_eq "agent-big: id recorded" "a1" "$(cat "$MUXER_CACHE_DIR/s1.sized" 2>/dev/null)"
 
@@ -91,27 +91,27 @@ fresh
 MUXER_AGENT_HARD_TOKENS=400000 run "$(stdin_for s1 a1 muxer:builder "$F/agent-big.jsonl")"
 quiet "hard 400000"
 assert_eq "agent-big under a 400k hard threshold: normal wording" \
-  "muxer: muxer:builder 'Port the importer' peaked at 364k tokens (target 150k). $NORMAL" \
+  "muxer: muxer:builder 'Port the importer' peaked at 364k tokens (target 200k). $NORMAL" \
   "$(notes)"
 fresh
-p=$(transcript mid 200000 '{"agentType":"muxer:writer","description":"Write the docs"}')
+p=$(transcript mid 225000 '{"agentType":"muxer:writer","description":"Write the docs"}')
 run "$(stdin_for s1 a2 muxer:writer "$p")"
-quiet "200k transcript"
-assert_eq "200k transcript: normal wording" \
-  "muxer: muxer:writer 'Write the docs' peaked at 200k tokens (target 150k). $NORMAL" \
+quiet "225k transcript"
+assert_eq "225k transcript: normal wording" \
+  "muxer: muxer:writer 'Write the docs' peaked at 225k tokens (target 200k). $NORMAL" \
   "$(notes)"
 fresh
-p=$(transcript edge 150000)
+p=$(transcript edge 200000)
 run "$(stdin_for s1 a3 muxer:builder "$p")"
-assert_contains "exactly 150000 is at the threshold: note" "peaked at 150k tokens (target 150k)" "$(notes)"
+assert_contains "exactly 200000 is at the threshold: note" "peaked at 200k tokens (target 200k)" "$(notes)"
 fresh
-p=$(transcript under 149999)
+p=$(transcript under 199999)
 run "$(stdin_for s1 a3 muxer:builder "$p")"
-no_notes "149999 is under the threshold"
+no_notes "199999 is under the threshold"
 fresh
 p=$(transcript hard 250000)
 run "$(stdin_for s1 a3 muxer:builder "$p")"
-assert_contains "exactly 250000 is at the hard threshold: firm" "far over the 150k target" "$(notes)"
+assert_contains "exactly 250000 is at the hard threshold: firm" "far over the 200k target" "$(notes)"
 
 echo "meta file"
 mkdir -p "$tmp/nometa"
@@ -120,12 +120,12 @@ fresh
 run "$(stdin_for s1 a1 muxer:reviewer "$tmp/nometa/agent-x.jsonl")"
 quiet "no meta"
 assert_eq "no meta: no quoted part, type from stdin" \
-  "muxer: muxer:reviewer peaked at 364k tokens, far over the 150k target. $FIRM" "$(notes)"
+  "muxer: muxer:reviewer peaked at 364k tokens, far over the 200k target. $FIRM" "$(notes)"
 fresh
 run "$(stdin_for s1 a1 - "$F/agent-big.jsonl")"
 quiet "agent_type missing"
 assert_eq "agent_type missing: type from meta" \
-  "muxer: muxer:builder 'Port the importer' peaked at 364k tokens, far over the 150k target. $FIRM" \
+  "muxer: muxer:builder 'Port the importer' peaked at 364k tokens, far over the 200k target. $FIRM" \
   "$(notes)"
 fresh
 run "$(stdin_for s1 a1 "" "$F/agent-big.jsonl")"
@@ -133,18 +133,18 @@ assert_contains "agent_type empty: type from meta" "muxer: muxer:builder 'Port" 
 fresh
 run "$(stdin_for s1 a1 - "$tmp/nometa/agent-x.jsonl")"
 assert_eq "no agent_type and no meta: agent" \
-  "muxer: agent peaked at 364k tokens, far over the 150k target. $FIRM" "$(notes)"
+  "muxer: agent peaked at 364k tokens, far over the 200k target. $FIRM" "$(notes)"
 fresh
 p=$(transcript badmeta 364000 'not json {')
 run "$(stdin_for s1 a1 muxer:builder "$p")"
 quiet "malformed meta"
 assert_eq "malformed meta: note without the quoted part" \
-  "muxer: muxer:builder peaked at 364k tokens, far over the 150k target. $FIRM" "$(notes)"
+  "muxer: muxer:builder peaked at 364k tokens, far over the 200k target. $FIRM" "$(notes)"
 fresh
 p=$(transcript blankdesc 364000 '{"agentType":"muxer:builder","description":"   "}')
 run "$(stdin_for s1 a1 - "$p")"
 assert_eq "blank description: no quoted part" \
-  "muxer: muxer:builder peaked at 364k tokens, far over the 150k target. $FIRM" "$(notes)"
+  "muxer: muxer:builder peaked at 364k tokens, far over the 200k target. $FIRM" "$(notes)"
 
 echo "long fields"
 long_desc=$(printf 'd%.0s' $(seq 1 90))
@@ -170,7 +170,7 @@ p=$(transcript quote 364000 "$(jq -nc '{agentType: "muxer:builder", description:
 run "$(stdin_for s1 a1 muxer:builder "$p")"
 quiet "quote and newline"
 assert_eq "quote and newline removed" \
-  "muxer: muxer:builder 'Fix the users login' peaked at 364k tokens, far over the 150k target. $FIRM" \
+  "muxer: muxer:builder 'Fix the users login' peaked at 364k tokens, far over the 200k target. $FIRM" \
   "$(notes)"
 assert_eq "quote and newline: one line" "1" "$(count)"
 
@@ -216,11 +216,11 @@ for v in abc 1e5 -5 " 80000" 12.5 1234567890123456; do
     run "$(stdin_for s1 a1 muxer:builder "$F/agent-big.jsonl")"
   quiet "non-numeric '$v'"
   assert_eq "non-numeric '$v': defaults used" \
-    "muxer: muxer:builder 'Port the importer' peaked at 364k tokens, far over the 150k target. $FIRM" \
+    "muxer: muxer:builder 'Port the importer' peaked at 364k tokens, far over the 200k target. $FIRM" \
     "$(notes)"
   fresh
   MUXER_AGENT_WARN_TOKENS="$v" run "$(stdin_for s1 a1 muxer:builder "$F/agent-small.jsonl")"
-  no_notes "non-numeric warn '$v': agent-small still under 150k"
+  no_notes "non-numeric warn '$v': agent-small still under 200k"
 done
 
 echo "off switches"

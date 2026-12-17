@@ -49,16 +49,16 @@ nudge_ctx() {
     | jq -r '.hookSpecificOutput.additionalContext'
 }
 nudge_scout="when scout can condense them. 3 or more related lookups go in one scout brief, not one by one in the main loop."
-nudge_task="- Never hand off big meaty tasks. A delegated task is one step with one check, touches a few files and aims under 150k tokens of agent context; a multi-step phase becomes several tasks run in sequence. Give explicit acceptance criteria stating how good the result must be. Never delegate ambiguity:"
+nudge_task="- Never hand off big meaty tasks. A delegated task is one outcome with its own Done contract and aims under 200k tokens of agent context. Steps that share the same files and the same running app stay in one task (a code change and the browser walk that proves it); unrelated outcomes become separate tasks. Give explicit acceptance criteria stating how good the result must be. Never delegate ambiguity:"
 nudge_batch="- Batch independent delegations, and independent tool calls, in a single message. Status logging (task lists, progress notes) rides in the same message as the next action, never in a turn of its own. Subagent reports are your source of truth - do not redo their reading."
-nudge_taste="never Sonnet/Haiku regardless of cost hints. Verify it at the TOP tier from actual rendered output (screenshots, recordings) - code review and headless probes cannot judge whether it looks right. Ask the capturing agent for one contact sheet per phase and send it to muxer:arbiter, so the verdict and the pixels stay out of the main loop. Open a full-size frame only for what arbiter flags or for a detail check (text rendering, alignment).${nl}- Escalation ladder:"
+nudge_taste="never Sonnet/Haiku regardless of cost hints. Verify it at the TOP tier from actual rendered output (screenshots, recordings) - code review and headless probes cannot judge whether it looks right. Ask the capturing agent for one contact sheet per phase and send it to muxer:arbiter, so the verdict and the pixels stay out of the main loop. Open a full-size frame only for what arbiter flags or for a detail check (text rendering, alignment).${nl}- Fix rounds:"
 nudge_verify="VERIFYING taste-critical output (send one contact sheet per phase to muxer:arbiter - same model, so quality holds and the pixels stay out of your context; open a full-size frame yourself only for what arbiter flags), final integration"
 # The last DELEGATION CONTRACT bullet, exactly one blank line, then the EVAL block.
 nudge_eval="do not redo their reading.${nl}${nl}EVAL (mode: on"
 for model in claude-fable-5-2 claude-opus-4-8; do
   ctx=$(nudge_ctx "$model")
   assert_contains "$model policy batches related lookups into one scout brief" "$nudge_scout" "$ctx"
-  assert_contains "$model policy sizes a delegated task as one step with one check" "$nudge_task" "$ctx"
+  assert_contains "$model policy sizes a delegated task as one outcome" "$nudge_task" "$ctx"
   assert_contains "$model policy batches tool calls and status logging" "$nudge_batch" "$ctx"
   assert_contains "$model policy verifies taste from a contact sheet per phase" "$nudge_taste" "$ctx"
   assert_contains "$model policy puts the EVAL block one blank line after the delegation contract" "$nudge_eval" "$ctx"
@@ -71,23 +71,57 @@ assert_contains "fable policy sends one contact sheet per phase to arbiter" "$nu
 # The task-size aim follows the nudge-agent-size.sh threshold, MUXER_AGENT_WARN_TOKENS. A value
 # that is not a whole number above 0 falls back to the hook default.
 ctx=$(MUXER_AGENT_WARN_TOKENS=100000 nudge_ctx claude-fable-5-2)
-assert_contains "task-size aim names MUXER_AGENT_WARN_TOKENS=100000 as 100k" "touches a few files and aims under 100k tokens of agent context;" "$ctx"
-assert_not_contains "task-size aim drops the default size when the threshold is set" "aims under 150k tokens" "$ctx"
+assert_contains "task-size aim names MUXER_AGENT_WARN_TOKENS=100000 as 100k" "and aims under 100k tokens of agent context." "$ctx"
+assert_not_contains "task-size aim drops the default size when the threshold is set" "aims under 200k tokens" "$ctx"
+assert_contains "fix-round line names MUXER_AGENT_WARN_TOKENS=100000 as 100k" "if its peak context is under 100k tokens." "$ctx"
+assert_not_contains "fix-round line drops the default size when the threshold is set" "under 200k tokens" "$ctx"
 ctx=$(MUXER_AGENT_WARN_TOKENS=abc nudge_ctx claude-opus-4-8)
-assert_contains "task-size aim falls back to 150k for MUXER_AGENT_WARN_TOKENS=abc" "touches a few files and aims under 150k tokens of agent context;" "$ctx"
+assert_contains "task-size aim falls back to 200k for MUXER_AGENT_WARN_TOKENS=abc" "and aims under 200k tokens of agent context." "$ctx"
 ctx=$(MUXER_AGENT_WARN_TOKENS=100000 MUXER_NUDGES=off nudge_ctx claude-opus-4-8)
-assert_contains "task-size aim stays when nudges are off" "aims under 100k tokens of agent context;" "$ctx"
+assert_contains "task-size aim stays when nudges are off" "aims under 100k tokens of agent context." "$ctx"
+
+# Fix rounds and the task check follow the eval mode. mode_ctx MODE MODEL prints the
+# additionalContext with MUXER_EVAL=MODE and the same fixed inputs as nudge_ctx. count_of NEEDLE
+# TEXT prints how many times NEEDLE occurs in TEXT.
+mode_ctx() {
+  printf '{"model":"%s","session_id":"t","cwd":"/tmp/demo"}' "$2" \
+    | env -u CLAUDE_PROJECT_DIR MUXER_EVAL="$1" PATH="$nstub:/usr/bin:/bin" "$S" \
+    | jq -r '.hookSpecificOutput.additionalContext'
+}
+count_of() {
+  local rest="${2//"$1"/}"
+  printf '%s' $(( (${#2} - ${#rest}) / ${#1} ))
+}
+fix_on="- Fix rounds: when a review or a picture check sends work back, resume the agent that made the change (SendMessage, with the defect list as file:line and what is wrong) if its peak context is under 200k tokens. Start a fresh agent when it is over that, or when the fix is in different files. The reviewer is always a different agent from the builder."
+fix_off="- Fix rounds: when the user sends work back, resume the agent that made the change (SendMessage, with the defect list as file:line and what is wrong) if its peak context is under 200k tokens. Start a fresh agent when it is over that, or when the fix is in different files. If the user asks for a review, the reviewer is a different agent from the builder."
+for model in claude-fable-5-2 claude-opus-4-8; do
+  ctx=$(mode_ctx on "$model")
+  assert_eq "$model eval-on policy has the on fix-round line once" "1" "$(count_of "$fix_on" "$ctx")"
+  assert_eq "$model eval-on policy has one fix-round line" "1" "$(count_of "- Fix rounds:" "$ctx")"
+  before=${ctx%%"- Escalation ladder:"*}
+  assert_contains "$model eval-on fix-round line sits before the escalation ladder" "$fix_on" "$before"
+  assert_contains "$model eval-on task is one outcome with its own Done contract" "one outcome with its own Done contract" "$ctx"
+  assert_not_contains "$model eval-on policy has no placeholder" "{{" "$ctx"
+  ctx=$(mode_ctx off "$model")
+  assert_eq "$model eval-off policy has the off fix-round line once" "1" "$(count_of "- Fix rounds: when the user sends work back" "$ctx")"
+  assert_contains "$model eval-off fix-round line is the off variant in full" "$fix_off" "$ctx"
+  assert_not_contains "$model eval-off policy drops the review fix-round wording" "a review or a picture check sends work back" "$ctx"
+  assert_contains "$model eval-off task is one outcome with its own acceptance criteria" "one outcome with its own acceptance criteria" "$ctx"
+  assert_not_contains "$model eval-off task names no Done contract" "its own Done contract" "$ctx"
+  assert_not_contains "$model eval-off policy has no placeholder" "{{" "$ctx"
+done
 
 # Size: the Fable-session policy (no agy, eval on, plugin root written as /plugin) has a byte cap.
 # It was 12692: the v0.11.0 text measured 11605 bytes under the same inputs, plus 900 bytes of room,
 # plus 187 bytes of /compact wording. Removing the HAND-OFF paragraph took 475 bytes out of the
 # measured text, so the cap was 12217. A sentence asking logic briefs to name the states a rule must
-# hold in added 152 bytes, so the cap is now 12369.
+# hold in added 152 bytes, so the cap was 12369. The one-outcome task wording and the fix-round
+# line added 456 bytes (12268 to 12724 measured), so the cap is now 12825.
 ctx=$(nudge_ctx claude-fable-5-2)
 root=$(cd "$here/.." && pwd)
 ctx=${ctx//$root//plugin}
 size=$(printf '%s' "$ctx" | wc -c | tr -d ' ')
-if [ "$size" -le 12369 ]; then _ok "fable policy is at most 12369 bytes ($size)"; else _bad "fable policy is at most 12369 bytes" "<= 12369" "$size"; fi
+if [ "$size" -le 12825 ]; then _ok "fable policy is at most 12825 bytes ($size)"; else _bad "fable policy is at most 12825 bytes" "<= 12825" "$size"; fi
 
 # --- no hand-off or compaction text ---
 # The policy has no hand-off paragraph and no COMPACTED line, keeps no compaction count, and reads
@@ -376,6 +410,8 @@ done
 ctx=$(policy_ctx off claude-opus-4-8 abc-123)
 assert_contains "eval off swaps in the EVAL IS OFF bullet" "- EVAL IS OFF (see EVAL below): accept completed work on the evidence in the delegate report." "$ctx"
 assert_contains "eval off keeps a short taste-critical bullet" "- TASTE-CRITICAL WORK (UI, CSS, visual fidelity, theme match, game feel, audio feel): implement at Opus tier or above, never Sonnet/Haiku regardless of cost hints.
+- Fix rounds: when the user sends work back" "$ctx"
+assert_contains "eval off keeps the escalation ladder after the fix-round line" "$fix_off
 - Escalation ladder: if the user rejects a result twice at one tier" "$ctx"
 assert_not_contains "eval off drops the Monitor bullet" "Monitor, do not trust" "$ctx"
 assert_not_contains "eval off drops the verifier-tier bullet" "The verifier must never be a cheaper tier" "$ctx"

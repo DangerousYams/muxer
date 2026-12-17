@@ -91,10 +91,12 @@ unreviewed_count() {
 verify_bullets_on='- Monitor, do not trust: completed work goes through muxer:reviewer (or equivalent evidence) against the acceptance criteria before you accept it. Spot-check the crux yourself.
 - The verifier must never be a cheaper tier than the builder it judges - a low-taste model cannot catch a high-taste failure.
 - TASTE-CRITICAL WORK (UI, CSS, visual fidelity, theme match, game feel, audio feel): implement at Opus tier or above, never Sonnet/Haiku regardless of cost hints. Verify it at the TOP tier from actual rendered output (screenshots, recordings) - code review and headless probes cannot judge whether it looks right. Ask the capturing agent for one contact sheet per phase and send it to muxer:arbiter, so the verdict and the pixels stay out of the main loop. Open a full-size frame only for what arbiter flags or for a detail check (text rendering, alignment).
+- Fix rounds: when a review or a picture check sends work back, resume the agent that made the change (SendMessage, with the defect list as file:line and what is wrong) if its peak context is under {{AGENT_K}} tokens. Start a fresh agent when it is over that, or when the fix is in different files. The reviewer is always a different agent from the builder.
 - Escalation ladder: if a task fails review twice at one tier, redo it one tier up (sonnet -> opus -> fable-tier) with a fresh brief. Do not re-prompt the same model a third time. Never accept a below-bar result because escalating costs more.'
 
 verify_bullets_off='- EVAL IS OFF (see EVAL below): accept completed work on the evidence in the delegate report. Do not send it to muxer:reviewer or muxer:arbiter unless the user asks.
 - TASTE-CRITICAL WORK (UI, CSS, visual fidelity, theme match, game feel, audio feel): implement at Opus tier or above, never Sonnet/Haiku regardless of cost hints.
+- Fix rounds: when the user sends work back, resume the agent that made the change (SendMessage, with the defect list as file:line and what is wrong) if its peak context is under {{AGENT_K}} tokens. Start a fresh agent when it is over that, or when the fix is in different files. If the user asks for a review, the reviewer is a different agent from the builder.
 - Escalation ladder: if the user rejects a result twice at one tier, redo it one tier up (sonnet -> opus -> fable-tier) with a fresh brief. Do not re-prompt the same model a third time.'
 
 eval_off_text='EVAL: OFF (source: {{SOURCE}}). The user turned the eval layer off. Briefs need no Done contract, there is no separate evaluator and no Neon review. This overrides any other line of this policy that tells you to verify delegate work. Builders still check their own work. Tell the user once, at your first delegation, that eval is off and that saying eval on restores it. If the user asks for a review or a taste check, run it.
@@ -214,7 +216,7 @@ EOF
 valid_session "$session_id" || session_id=""
 
 # The agent size named in the policy comes from the threshold the agent size nudge reads, written
-# the way nudge_k in nudge-lib.sh writes it (150000 gives 150k). A value that is not a whole number
+# the way nudge_k in nudge-lib.sh writes it (200000 gives 200k). A value that is not a whole number
 # above 0, or has more than 15 digits, falls back to the hook default.
 size_k() { # VALUE DEFAULT
   local n="$2"
@@ -224,16 +226,19 @@ size_k() { # VALUE DEFAULT
   esac
   printf '%sk' $(( (n + 500) / 1000 ))
 }
-agent_k=$(size_k "${MUXER_AGENT_WARN_TOKENS:-}" 150000)
+agent_k=$(size_k "${MUXER_AGENT_WARN_TOKENS:-}" 200000)
 
 resolve_eval_mode "$session_id"
 eval_text=$(fill_eval_text "$eval_mode" "$eval_source" "$session_id")
 case "$eval_text" in *"{{"*|"") exit 0 ;; esac
 if [ "$eval_mode" = "off" ]; then
   verify_bullets="$verify_bullets_off"
+  task_check="acceptance criteria"
 else
   verify_bullets="$verify_bullets_on"
+  task_check="Done contract"
 fi
+verify_bullets=$(replace_all "$verify_bullets" "{{AGENT_K}}" "$agent_k")
 
 # Product copy has two possible delegates and at most one is listed. muxer:neon gets the bullet when
 # neon_listed is set (above). Otherwise muxer:copywriter (Opus with built-in plain-English rules) gets
@@ -280,7 +285,7 @@ Delegates:
 - muxer:codex / muxer:gemini: external CLIs (OpenAI Codex, Google Gemini) - delegated work costs zero Anthropic tokens. Bulk parallel work or second opinions.'"${neon_line}${copywriter_line}${neon_consult_line}"'
 
 DELEGATION CONTRACT (violating this is how delegation fails):
-- Never hand off big meaty tasks. A delegated task is one step with one check, touches a few files and aims under '"${agent_k}"' tokens of agent context; a multi-step phase becomes several tasks run in sequence. Give explicit acceptance criteria stating how good the result must be. Never delegate ambiguity: resolve design decisions yourself first, or the delegate will resolve them wrong.
+- Never hand off big meaty tasks. A delegated task is one outcome with its own '"${task_check}"' and aims under '"${agent_k}"' tokens of agent context. Steps that share the same files and the same running app stay in one task (a code change and the browser walk that proves it); unrelated outcomes become separate tasks. Give explicit acceptance criteria stating how good the result must be. Never delegate ambiguity: resolve design decisions yourself first, or the delegate will resolve them wrong.
 - Briefs must be self-contained: conventions to follow, decisions already made, an exemplar to imitate when one exists. Orchestrator tokens spent on decomposition, briefs, and judging reports are the high-leverage spend. Savings come from not typing and not reading, never from not thinking.
 - For repetitive multi-part work (ports, migrations, wide refactors): build ONE exemplar first at the strongest suitable tier, get it verified and accepted, then fan out delegates to replicate the pattern. Pattern-replication is where cheaper models are reliable; pattern-invention is where they fail.
 '"${verify_bullets}"'

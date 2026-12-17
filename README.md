@@ -267,7 +267,7 @@ To turn all 3 nudges off, set `MUXER_NUDGES=off` or create `~/.cache/muxer/nudge
 
 ### Agent size note
 
-When a subagent finishes, `scripts/nudge-agent-size.sh` runs on the `SubagentStop` event and reads the subagent's transcript to find its peak context size, measured as the highest sum of input tokens plus cache-read and cache-write tokens on a single model request. At 150,000 tokens or more, it queues a note for the orchestrator naming the agent type, its task description when available, and the peak size, and asking for smaller tasks. At 250,000 tokens or more, the wording is firmer. Each agent produces at most one note.
+When a subagent finishes, `scripts/nudge-agent-size.sh` runs on the `SubagentStop` event and reads its transcript for peak context size, the highest sum of input tokens plus cache-read and cache-write tokens on a single model request. At 200,000 tokens or more, it queues a note for the orchestrator naming the agent type, task description when available, peak size, and target. The note asks to keep the next task to one outcome and split the work into separate tasks if the finished task held several. At 250,000 tokens or more, firmer wording asks to split work like this into 2 or more tasks before delegating again. Each agent produces at most one note.
 
 ### Resume guard
 
@@ -349,7 +349,7 @@ npm install -g @google/gemini-cli # then run `gemini` once to sign in
 - `MUXER_CHAIN_TOOLS=<names>`: tool names that count a turn as a lookup turn (default `Bash|Read|Grep|Glob`).
 - `MUXER_CHAIN_NEUTRAL=<names>`: tool names that neither increment nor reset the lookup chain (default `TodoWrite|TaskCreate|TaskUpdate|TaskGet|TaskList|ToolSearch`).
 - `MUXER_AGENT_SIZE=off`: disables the agent size note.
-- `MUXER_AGENT_WARN_TOKENS=<n>`: peak subagent context at which the agent size note fires (default `150000`). The session policy quotes the same figure as the target size to stay under when cutting tasks.
+- `MUXER_AGENT_WARN_TOKENS=<n>`: peak subagent context at which the agent size note fires (default `200000`). The session policy quotes the same figure as the size a delegated task aims to stay under and as the limit for a fix round. Under that figure, a fix round resumes the agent that made the change. Over it, a fresh agent takes the fix.
 - `MUXER_AGENT_HARD_TOKENS=<n>`: peak subagent context at which the agent size note switches to firmer wording (default `250000`).
 - `MUXER_RESUME=off`: disables the resume guard.
 - `MUXER_IDLE_MIN=<n>`: minutes since the last model response before the prompt cache counts as expired (default `60`). Claude Code requests the 1-hour cache only on a Claude subscription within the plan's included usage; on an API key, a cloud provider, or usage credits past the plan's limit, the main conversation uses a 5-minute cache unless `promptCacheTtl` is set to `1h`, so set `MUXER_IDLE_MIN=5` there.

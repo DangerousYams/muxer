@@ -9,7 +9,7 @@
 # is undocumented, so it is optional.
 #
 # Peak context is nudge_peak over the whole agent transcript. Thresholds:
-#   MUXER_AGENT_WARN_TOKENS  default 150000; at or over it, a note asks for smaller tasks
+#   MUXER_AGENT_WARN_TOKENS  default 200000; at or over it, a note asks to keep the next task to one outcome
 #   MUXER_AGENT_HARD_TOKENS  default 250000; at or over it, the note asks for a split
 # A value that is not a whole number falls back to its default.
 #
@@ -28,7 +28,7 @@
 set -u
 exec >/dev/null 2>&1
 
-WARN_DEFAULT=150000
+WARN_DEFAULT=200000
 HARD_DEFAULT=250000
 SEP=$'\x1f'
 
@@ -109,7 +109,7 @@ tk=$(nudge_k "$warn") || exit 0
 if [ "$peak" -ge "$hard" ]; then
   note="muxer: $label peaked at $pk tokens, far over the $tk target. Split work like this into 2 or more tasks before you delegate again."
 else
-  note="muxer: $label peaked at $pk tokens (target $tk). Cut the next task smaller: one step, one check."
+  note="muxer: $label peaked at $pk tokens (target $tk). Keep the next task to one outcome. If this one held several, split them into separate tasks."
 fi
 
 mkdir -p "$dir" || exit 0

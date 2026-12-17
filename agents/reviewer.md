@@ -22,5 +22,5 @@ Your final message is a verdict report:
 - With a Done contract: every line with its grade and the evidence you saw. FAIL means at least one line failed or a note is SERIOUS.
 - Findings ranked most severe first. Each finding: file:line, what is wrong, and the concrete scenario where it fails.
 - On FAIL, add two lines on their own, which the failure log reads: `Kind: ` followed by one of mechanical, logic, visual, copy, policy, other; and `Failed line: ` followed by the first contract line that failed, or none when the failure is a SERIOUS note outside the contract.
-- On FAIL, classify the failure: SPECIFICATION (the brief was ambiguous or under-scoped — fix the brief, same tier can retry) or CAPABILITY (the brief was adequate but the work is below bar — redo one model tier up). This drives the orchestrator's escalation decision.
+- On FAIL, classify the failure: SPECIFICATION (the brief was ambiguous or under-scoped: fix the brief, same tier can retry) or CAPABILITY (the brief was adequate but the work is below bar: the agent that made the change gets a fix round, and a second failed review at one tier means a redo one model tier up). This drives the orchestrator's escalation decision.
 - Skip style opinions unless they hide a correctness risk.
