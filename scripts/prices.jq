@@ -1,6 +1,6 @@
 # muxer price table, a jq module. Use it with:
-#   jq -L scripts 'include "prices"; cost("claude-opus-5-5"; {tin:1000, cr:0, c5:0, c1:0, out:500})'
-# Source: https://platform.claude.com/docs/en/about-claude/pricing (checked 2026-12-17).
+#   jq -L scripts 'include "prices"; cost("claude-opus-5-6"; {tin:1000, cr:0, c5:0, c1:0, out:500})'
+# Source: https://platform.claude.com/docs/en/about-claude/pricing (checked 2026-12-22).
 # Rows are USD per million tokens: [input, output, cache read]. Cache writes follow
 # the page: 5m write = 1.25x input, 1h write = 2x input. Mythos ids price the same as
 # the matching Fable id. An id with no row falls back to the newest row of its family.
@@ -12,6 +12,7 @@ def _price_rows: {
   "claude-mythos-5-1":  [10, 50, 0.25],
   "claude-fable-5":     [10, 50, 1],
   "claude-mythos-5":    [10, 50, 1],
+  "claude-opus-5-6":    [4, 20, 0.2],
   "claude-opus-5-5":    [4, 20, 0.2],
   "claude-opus-5":      [5, 25, 0.5],
   "claude-opus-4-8":    [5, 25, 0.5],
@@ -20,6 +21,7 @@ def _price_rows: {
   "claude-opus-4-5":    [5, 25, 0.5],
   "claude-opus-4-1":    [15, 75, 1.5],
   "claude-opus-4":      [15, 75, 1.5],
+  "claude-sonnet-5-6":  [2, 10, 0.1],
   "claude-sonnet-5-5":  [2, 10, 0.1],
   "claude-sonnet-5":    [2, 10, 0.2],
   "claude-sonnet-4-6":  [3, 15, 0.3],
@@ -42,8 +44,8 @@ def _price_row(id; prompt_tokens):
   if id == "claude-haiku-5-5" then _price_haiku55(prompt_tokens)
   elif _price_rows[id] != null then _price_rows[id]
   elif (id | test("fable|mythos")) then _price_rows["claude-fable-5-2"]
-  elif (id | test("opus")) then _price_rows["claude-opus-5-5"]
-  elif (id | test("sonnet")) then _price_rows["claude-sonnet-5-5"]
+  elif (id | test("opus")) then _price_rows["claude-opus-5-6"]
+  elif (id | test("sonnet")) then _price_rows["claude-sonnet-5-6"]
   elif (id | test("haiku")) then _price_haiku55(prompt_tokens)
   else null end;
 

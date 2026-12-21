@@ -45,7 +45,7 @@ assert_eq "haiku-5-5 at 100k prompt tokens uses the lower tier" "0.0105" \
   "$(pq 'cost("claude-haiku-5-5"; {tin:100000, cr:0, c5:0, c1:0, out:1000})')"
 assert_eq "haiku-5-5 tier counts cache tokens too" "0.5" \
   "$(pq 'price("claude-haiku-5-5"; 100001).in')"
-assert_eq "unknown family opus falls back to opus-5-5, [1m] dropped" "4" \
+assert_eq "unknown family opus falls back to opus-5-6, [1m] dropped" "4" \
   "$(pq 'price("claude-opus-9-9[1m]"; 0).in')"
 assert_eq "date suffix dropped" '{"in":5,"out":25,"cr":0.5,"w5":6.25,"w1":10}' \
   "$(jq -nc -L "$P" 'include "prices"; price("claude-opus-4-5-20251101"; 0)')"
@@ -54,21 +54,29 @@ assert_eq "fable-5-2 cache write prices" "10 16" \
 assert_eq "mythos-5-1 prices like fable-5-1" "$(pq 'price("claude-fable-5-1"; 0)')" \
   "$(pq 'price("claude-mythos-5-1"; 0)')"
 assert_eq "fable-5 cache read is 1" "1" "$(pq 'price("claude-fable-5"; 0).cr')"
+assert_eq "opus-5-6 row" "4 20 0.2 5 8" \
+  "$(jq -nr -L "$P" 'include "prices"; price("claude-opus-5-6"; 0) | "\(.in) \(.out) \(.cr) \(.w5) \(.w1)"')"
+assert_eq "sonnet-5-6 row" "2 10 0.1 2.5 4" \
+  "$(jq -nr -L "$P" 'include "prices"; price("claude-sonnet-5-6"; 0) | "\(.in) \(.out) \(.cr) \(.w5) \(.w1)"')"
+assert_eq "opus-5-5 row kept" "4 20 0.2" \
+  "$(jq -nr -L "$P" 'include "prices"; price("claude-opus-5-5"; 0) | "\(.in) \(.out) \(.cr)"')"
 assert_eq "sonnet-5 row" "2 10 0.2" \
   "$(jq -nr -L "$P" 'include "prices"; price("claude-sonnet-5"; 0) | "\(.in) \(.out) \(.cr)"')"
 assert_eq "sonnet-4-6 row" "3 15 0.3" \
   "$(jq -nr -L "$P" 'include "prices"; price("claude-sonnet-4-6"; 0) | "\(.in) \(.out) \(.cr)"')"
 assert_eq "haiku-4-5 row" "1 5 0.1" \
   "$(jq -nr -L "$P" 'include "prices"; price("claude-haiku-4-5"; 0) | "\(.in) \(.out) \(.cr)"')"
-# Retired ids still on the pricing page have their own rows (page checked 2026-12-17).
+# Retired ids still on the pricing page have their own rows (page checked 2026-12-22).
 assert_eq "opus-4-1 prices from the page, 15/75/1.5" "15 75 1.5 18.75 30" \
   "$(jq -nr -L "$P" 'include "prices"; price("claude-opus-4-1-20250805"; 0) | "\(.in) \(.out) \(.cr) \(.w5) \(.w1)"')"
 assert_eq "opus-4 prices from the page, 15/75/1.5" "15 75 1.5" \
   "$(jq -nr -L "$P" 'include "prices"; price("claude-opus-4-20250514"; 0) | "\(.in) \(.out) \(.cr)"')"
 assert_eq "sonnet-4 prices from the page, 3/15/0.3" "3 15 0.3" \
   "$(jq -nr -L "$P" 'include "prices"; price("claude-sonnet-4"; 0) | "\(.in) \(.out) \(.cr)"')"
-assert_eq "id not on the page still falls back to opus-5-5" "4 20 0.2" \
+assert_eq "id not on the page still falls back to opus-5-6" "4 20 0.2" \
   "$(jq -nr -L "$P" 'include "prices"; price("claude-opus-9-9"; 0) | "\(.in) \(.out) \(.cr)"')"
+assert_eq "unknown sonnet id falls back to sonnet-5-6" "2 10 0.1" \
+  "$(jq -nr -L "$P" 'include "prices"; price("claude-sonnet-9-9"; 0) | "\(.in) \(.out) \(.cr)"')"
 assert_eq "unknown mythos id uses fable-5-2" "8" "$(pq 'price("claude-mythos-7"; 0).in')"
 assert_eq "unknown family is null" "null" "$(pq 'price("gpt-5"; 0)')"
 assert_eq "unknown model costs 0" "0" \

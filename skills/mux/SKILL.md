@@ -38,6 +38,10 @@ Quality is the constraint, cost is optimized within it. Route each task to the c
 | muxer:neon | Opus + external | User-facing product prose, and all specs, decks, pitches and submissions, treated as customer-facing copy. Also new or rewritten prose in READMEs and docs pages (any doc edit that writes or rewords a sentence), returned as Markdown blocks with commands, paths, names, numbers and code samples kept exact; it edits no doc file. Gemini Neon writes it through the agy CLI; an Opus checker verifies facts, limits, and placeholders against the brief and sends those defects back to Neon. It has no say on style and never rewrites the wording. Returns a keyed copy map. Listed in the policy only when agy is on PATH. |
 | muxer:neon-consult | Opus + external | On demand only: work other than product copy when the user names Neon (UI or code review, tuning pass, second opinion, report or analysis, fix). Gemini Neon runs at xhigh through the agy CLI with read or edit access; an Opus checker tags each finding CONFIRMED, UNCONFIRMED or WRONG and drops none. Never auto-routed and never a stand-in for reviewer or arbiter. Listed in the policy only when agy is on PATH. |
 
+## Model versions
+
+Agent files name a model family alias (`haiku`, `sonnet`, `opus`, `fable`), so each delegate runs the version Claude Code maps that alias to. From Claude Code v2.1.354 on the Anthropic API, `opus` is Opus 5.6 and `sonnet` is Sonnet 5.6. Older Claude Code versions, and organizations that have not allowed 5.6, get an earlier version of the same family. A delegate in the same family as the main loop runs on the main loop's version: with the session on Opus 5.5, the Opus delegates run on Opus 5.5 too. To change what an alias maps to, set `ANTHROPIC_DEFAULT_OPUS_MODEL` or `ANTHROPIC_DEFAULT_SONNET_MODEL` to a full model id such as `claude-opus-5-6`.
+
 ## Eval layer
 
 Delegated work is judged against a done contract written into the brief before the work starts. The amount of checking depends on the kind of task and on the eval mode.
@@ -63,8 +67,8 @@ The session policy carries a paragraph headed CHANGING EVAL MODE with the exact 
 | Model | Input | Output |
 |---|---|---|
 | Fable 5.2 | $8 | $40 |
-| Opus 5.5 | $4 | $20 |
-| Sonnet 5.5 | $2 | $10 |
+| Opus 5.6 | $4 | $20 |
+| Sonnet 5.6 | $2 | $10 |
 | Haiku 5.5 | $0.10 | $0.50 |
 
 Haiku 5.5 costs $0.50 in and $2.50 out on requests over 100,000 prompt tokens. Cache reads have their own price per model. The full table, with the date it was last checked, is in `scripts/prices.jq`.
