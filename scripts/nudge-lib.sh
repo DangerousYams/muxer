@@ -17,6 +17,11 @@
 #   nudge_recache_usd MODEL TOKENS  USD to write TOKENS to the 1h cache again
 # Context size = input_tokens + cache_read_input_tokens + cache_creation_input_tokens.
 
+# jq.exe on Windows ends lines with CRLF, which breaks string comparisons; -b keeps LF.
+case "${OSTYPE:-}" in
+  msys*|cygwin*) command -v jq >/dev/null 2>&1 && jq() { command jq -b "$@"; } ;;
+esac
+
 nudge_dir() {
   local d="${MUXER_CACHE_DIR:-}"
   [ -n "$d" ] || { [ -n "${HOME:-}" ] && d="${HOME}/.cache/muxer"; }

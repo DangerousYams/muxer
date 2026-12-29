@@ -36,6 +36,11 @@
 # Dependencies: bash 3.2, BSD awk and sed, jq.
 set -u
 
+# jq.exe on Windows ends lines with CRLF, which breaks string comparisons; -b keeps LF.
+case "${OSTYPE:-}" in
+  msys*|cygwin*) command -v jq >/dev/null 2>&1 && jq() { command jq -b "$@"; } ;;
+esac
+
 lint_mode="${MUXER_PROMPT_LINT:-remind}"
 [ "$lint_mode" = "off" ] && exit 0
 [ "$lint_mode" = "block" ] || lint_mode=remind

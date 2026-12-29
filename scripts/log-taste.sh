@@ -27,6 +27,11 @@
 # Usage errors go to stderr with exit 2. Without jq it says so on stderr and exits 0.
 set -u
 
+# jq.exe on Windows ends lines with CRLF, which breaks string comparisons; -b keeps LF.
+case "${OSTYPE:-}" in
+  msys*|cygwin*) command -v jq >/dev/null 2>&1 && jq() { command jq -b "$@"; } ;;
+esac
+
 REASON_MAX=300
 N_DEFAULT=4
 

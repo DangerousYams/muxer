@@ -61,6 +61,11 @@
 # stopped by INT or TERM.
 set -u
 
+# jq.exe on Windows ends lines with CRLF, which breaks string comparisons; -b keeps LF.
+case "${OSTYPE:-}" in
+  msys*|cygwin*) command -v jq >/dev/null 2>&1 && jq() { command jq -b "$@"; } ;;
+esac
+
 usage() {
   [ -n "${1:-}" ] && printf 'run.sh: %s\n' "$1" >&2
   printf 'usage: bash evals/run.sh (--all | --tag TAG... | --case NAME...) [--no-holdout] [--runs N]\n' >&2

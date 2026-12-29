@@ -55,6 +55,11 @@
 # Fail-open: on any problem, emit nothing and let the call or the stop go ahead.
 set -u
 
+# jq.exe on Windows ends lines with CRLF, which breaks string comparisons; -b keeps LF.
+case "${OSTYPE:-}" in
+  msys*|cygwin*) command -v jq >/dev/null 2>&1 && jq() { command jq -b "$@"; } ;;
+esac
+
 hooks_mode="${MUXER_EVAL_HOOKS:-block}"
 case "$hooks_mode" in off|remind) exit 0 ;; esac
 command -v jq >/dev/null 2>&1 || exit 0

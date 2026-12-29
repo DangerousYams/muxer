@@ -42,7 +42,7 @@ assert_not_contains "opus policy omits the never-delegate list" "NEVER DELEGATE"
 # does not depend on the machine. nudge_ctx MODEL [CWD-JSON-FIELD] prints the additionalContext.
 nl=$'\n'
 nstub=$(mktemp -d)
-ln -s "$(command -v jq)" "$nstub/jq"
+ln -s "$(type -P jq)" "$nstub/jq"
 nudge_ctx() {
   printf '{"model":"%s","session_id":"t"%s}' "$1" "${2-,\"cwd\":\"/tmp/demo\"}" \
     | env -u CLAUDE_PROJECT_DIR MUXER_EVAL=on PATH="$nstub:/usr/bin:/bin" "$S" \
@@ -209,8 +209,8 @@ rm -rf "$nstub"
 # --- otherwise muxer:copywriter gets the bullet. At most one of the two is listed.
 stub=$(mktemp -d)
 mkdir -p "$stub/with" "$stub/without"
-ln -s "$(command -v jq)" "$stub/with/jq"
-ln -s "$(command -v jq)" "$stub/without/jq"
+ln -s "$(type -P jq)" "$stub/with/jq"
+ln -s "$(type -P jq)" "$stub/without/jq"
 printf '#!/bin/sh\nexit 0\n' > "$stub/with/agy"
 chmod +x "$stub/with/agy"
 
@@ -360,8 +360,8 @@ rm -rf "$stub" "$sandbox"
 # run, and a stub log-failure.sh whose output each test sets through STUB_UNREVIEWED.
 stub=$(mktemp -d)
 mkdir -p "$stub/with" "$stub/without"
-ln -s "$(command -v jq)" "$stub/with/jq"
-ln -s "$(command -v jq)" "$stub/without/jq"
+ln -s "$(type -P jq)" "$stub/with/jq"
+ln -s "$(type -P jq)" "$stub/without/jq"
 printf '#!/bin/sh\nexit 0\n' > "$stub/with/agy"
 chmod +x "$stub/with/agy"
 WITH="$stub/with:/usr/bin:/bin"

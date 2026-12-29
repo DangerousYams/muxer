@@ -1,0 +1,3 @@
+# Bash rejects CRLF scripts, so keep LF even when core.autocrlf is on.
+*.sh text eol=lf
+*.jq text eol=lf

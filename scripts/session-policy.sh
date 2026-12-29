@@ -7,6 +7,11 @@
 #   session-policy.sh --eval-text [--session ID]      print only the EVAL block, as plain text
 set -u
 
+# jq.exe on Windows ends lines with CRLF, which breaks string comparisons; -b keeps LF.
+case "${OSTYPE:-}" in
+  msys*|cygwin*) command -v jq >/dev/null 2>&1 && jq() { command jq -b "$@"; } ;;
+esac
+
 plugin_root=$(cd "$(dirname "$0")/.." 2>/dev/null && pwd)
 [ -n "$plugin_root" ] || exit 0
 

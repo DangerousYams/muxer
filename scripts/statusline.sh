@@ -12,6 +12,11 @@
 # Claude Code runs this on every update, so it starts a single parser process and
 # nothing else. Fail-open: on any problem, print nothing and exit 0.
 set -u
+
+# jq.exe on Windows ends lines with CRLF, which breaks string comparisons; -b keeps LF.
+case "${OSTYPE:-}" in
+  msys*|cygwin*) command -v jq >/dev/null 2>&1 && jq() { command jq -b "$@"; } ;;
+esac
 exec 2>/dev/null
 
 command -v jq >/dev/null 2>&1 || exit 0

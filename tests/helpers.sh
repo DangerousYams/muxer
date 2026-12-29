@@ -3,6 +3,12 @@
 # Dependencies: bash, jq. No framework to install.
 set -u
 
+# jq.exe on Windows ends lines with CRLF, which breaks string comparisons; -b keeps LF.
+# Use `type -P jq` for the path of the binary: `command -v jq` finds this function.
+case "${OSTYPE:-}" in
+  msys*|cygwin*) command -v jq >/dev/null 2>&1 && jq() { command jq -b "$@"; } ;;
+esac
+
 _pass=0
 _fail=0
 

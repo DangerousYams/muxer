@@ -23,6 +23,11 @@
 # Fail-open: on any problem, exit 0 silently.
 set -u
 
+# jq.exe on Windows ends lines with CRLF, which breaks string comparisons; -b keeps LF.
+case "${OSTYPE:-}" in
+  msys*|cygwin*) command -v jq >/dev/null 2>&1 && jq() { command jq -b "$@"; } ;;
+esac
+
 command -v jq >/dev/null 2>&1 || exit 0
 dir=$(cd "$(dirname "$0")" 2>/dev/null && pwd) || exit 0
 mode="${1:-report}"
